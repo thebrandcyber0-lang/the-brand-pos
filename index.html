@@ -47,9 +47,21 @@
       overflow-x: hidden;
     }
 
-    .sidebar-gradient {
-      background: linear-gradient(180deg, #002b6b 0%, #004aad 55%, #0058cc 100%);
-    }
+    :root {
+  --brand-sidebar-start: #002b6b;
+  --brand-sidebar-middle: #004aad;
+  --brand-sidebar-end: #0058cc;
+  --brand-page-background: background-color: var(--brand-page-background);
+}
+
+.sidebar-gradient {
+  background: linear-gradient(
+    180deg,
+    var(--brand-sidebar-start) 0%,
+    var(--brand-sidebar-middle) 55%,
+    var(--brand-sidebar-end) 100%
+  );
+}
 
     ::-webkit-scrollbar {
       width: 6px;
