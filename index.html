@@ -174,7 +174,7 @@
     }
 
     // =========================================================================
-    // 2. STORAGE KEYS & APPLICATION STATE (CLEAN PRODUCTION START)
+    // 2. STORAGE KEYS, CLOUD SYNC & APPLICATION STATE
     // =========================================================================
     const STORAGE_KEYS = {
       PASS_HASH: 'tbc_pos_pass_hash_v1',
@@ -185,28 +185,6 @@
       FOOTER: 'tbc_pos_footer_v1',
       LOGO_URL: 'tbc_pos_logo_url_v1'
     };
-    function saveData(shouldPush = true) {
-      try {
-        localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(state.inventory));
-        localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
-        localStorage.setItem(STORAGE_KEYS.DEBTS, JSON.stringify(state.debts));
-        if (typeof state.receiptFooter !== 'undefined') {
-          localStorage.setItem(STORAGE_KEYS.FOOTER, state.receiptFooter);
-        }
-        if (typeof state.logoUrl !== 'undefined') {
-          localStorage.setItem(STORAGE_KEYS.LOGO_URL, state.logoUrl || '');
-        } else if (typeof state.customLogoSrc !== 'undefined') {
-          localStorage.setItem(STORAGE_KEYS.LOGO_URL, state.customLogoSrc || '');
-        }
-        if (state.username) {
-          localStorage.setItem(STORAGE_KEYS.AUTH_USER, state.username);
-        }
-      } catch (_) {}
-
-      if (shouldPush) {
-        pushSyncToCloud(true);
-      }
-    }
 
     const CLOUD_SYNC = {
       provider: 'sheets',
@@ -215,81 +193,6 @@
       isSyncing: false,
       lastSyncedAt: ''
     };
-
-    function buildSyncPayload() {
-      return {
-        storeId: CLOUD_SYNC.storeId,
-        updatedAt: new Date().toISOString(),
-        inventory: state.inventory,
-        sales: state.sales,
-        debts: state.debts
-      };
-    }
-
-    async function pushSyncToCloud(silent = true) {
-      if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
-        return;
-      }
-      if (!navigator.onLine) {
-        if (!silent && typeof showToast === 'function') showToast('Offline: saved locally. Will sync when online.', 'error');
-        return;
-      }
-
-      try {
-        CLOUD_SYNC.isSyncing = true;
-        if (typeof render === 'function') render();
-        await fetch(CLOUD_SYNC.endpointUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'save_all', payload: buildSyncPayload() })
-        });
-        CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function' ? getNowFormatted().full : new Date().toLocaleString();
-        if (!silent && typeof showToast === 'function') showToast('Synced changes to Google Sheets.');
-      } catch (_) {
-        if (!silent && typeof showToast === 'function') showToast('Cloud push failed; local data is safe.', 'error');
-      } finally {
-        CLOUD_SYNC.isSyncing = false;
-        if (typeof render === 'function') render();
-      }
-    }
-
-    async function pullSyncFromCloud(showNotification = false) {
-      if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
-        if (showNotification && typeof showToast === 'function') {
-          showToast('Paste your Apps Script /exec URL into CLOUD_SYNC.endpointUrl first.', 'error');
-        }
-        return;
-      }
-      if (!navigator.onLine) {
-        if (showNotification && typeof showToast === 'function') showToast('Offline: showing saved local records.', 'error');
-        return;
-      }
-
-      try {
-        CLOUD_SYNC.isSyncing = true;
-        if (typeof render === 'function') render();
-        const sep = CLOUD_SYNC.endpointUrl.includes('?') ? '&' : '?';
-        const url = `${CLOUD_SYNC.endpointUrl}${sep}action=load_all&storeId=${encodeURIComponent(CLOUD_SYNC.storeId)}&_t=${Date.now()}`;
-        const res = await fetch(url);
-        const data = await res.json();
-
-        if (data && data.ok) {
-          if (Array.isArray(data.inventory)) state.inventory = data.inventory;
-          if (Array.isArray(data.sales)) state.sales = data.sales;
-          if (Array.isArray(data.debts)) state.debts = data.debts;
-          saveData(false);
-          CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function' ? getNowFormatted().full : new Date().toLocaleString();
-          if (showNotification && typeof showToast === 'function') showToast('Synced inventory, sales, and debts from cloud.');
-        } else if (showNotification && typeof showToast === 'function') {
-          showToast('Cloud response did not return valid data.', 'error');
-        }
-      } catch (_) {
-        if (showNotification && typeof showToast === 'function') showToast('Could not pull from cloud right now.', 'error');
-      } finally {
-        CLOUD_SYNC.isSyncing = false;
-        if (typeof render === 'function') render();
-      }
-    }
 
     const BUSINESS_INFO = {
       name: "The Brand Cyber & Stationery",
@@ -372,6 +275,110 @@
       docItems: []
     };
 
+    function buildSyncPayload() {
+      return {
+        storeId: CLOUD_SYNC.storeId,
+        updatedAt: new Date().toISOString(),
+        inventory: state.inventory,
+        sales: state.sales,
+        debts: state.debts,
+        receiptFooter: state.receiptFooter,
+        customLogoSrc: state.customLogoSrc
+      };
+    }
+
+    async function pushSyncToCloud(silent = true) {
+      if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
+        return;
+      }
+      if (!navigator.onLine) {
+        if (!silent && typeof showToast === 'function') {
+          showToast('Offline: saved locally. Will sync when online.', 'error');
+        }
+        return;
+      }
+
+      try {
+        CLOUD_SYNC.isSyncing = true;
+        if (typeof render === 'function') render();
+        await fetch(CLOUD_SYNC.endpointUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'save_all', payload: buildSyncPayload() })
+        });
+        CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function'
+          ? getNowFormatted().full
+          : new Date().toLocaleString();
+        if (!silent && typeof showToast === 'function') {
+          showToast('Synced changes to Google Sheets.');
+        }
+      } catch (_) {
+        if (!silent && typeof showToast === 'function') {
+          showToast('Cloud push failed; local data is safe.', 'error');
+        }
+      } finally {
+        CLOUD_SYNC.isSyncing = false;
+        if (typeof render === 'function') render();
+      }
+    }
+
+    async function pullSyncFromCloud(showNotification = false) {
+      if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
+        if (showNotification && typeof showToast === 'function') {
+          showToast('Paste your Apps Script /exec URL into CLOUD_SYNC.endpointUrl first.', 'error');
+        }
+        return;
+      }
+      if (!navigator.onLine) {
+        if (showNotification && typeof showToast === 'function') {
+          showToast('Offline: showing saved local records.', 'error');
+        }
+        return;
+      }
+
+      try {
+        CLOUD_SYNC.isSyncing = true;
+        if (typeof render === 'function') render();
+        const sep = CLOUD_SYNC.endpointUrl.includes('?') ? '&' : '?';
+        const url = `${CLOUD_SYNC.endpointUrl}${sep}action=load_all&storeId=${encodeURIComponent(CLOUD_SYNC.storeId)}&_t=${Date.now()}`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (data && data.ok) {
+          if (Array.isArray(data.inventory)) state.inventory = data.inventory;
+          if (Array.isArray(data.sales)) state.sales = data.sales;
+          if (Array.isArray(data.debts)) state.debts = data.debts;
+          if (typeof data.receiptFooter === 'string' && data.receiptFooter.trim() !== '') {
+            state.receiptFooter = data.receiptFooter;
+          }
+          if (typeof data.customLogoSrc === 'string') {
+            state.customLogoSrc = data.customLogoSrc;
+          } else if (typeof data.logoUrl === 'string') {
+            state.customLogoSrc = data.logoUrl;
+          }
+          if (state.inventory.length > 0 && !state.docSelectedInvId) {
+            state.docSelectedInvId = state.inventory[0].id;
+          }
+          saveData(false);
+          CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function'
+            ? getNowFormatted().full
+            : new Date().toLocaleString();
+          if (showNotification && typeof showToast === 'function') {
+            showToast('Synced inventory, sales, and debts from cloud.');
+          }
+        } else if (showNotification && typeof showToast === 'function') {
+          showToast('Cloud response did not return valid data.', 'error');
+        }
+      } catch (_) {
+        if (showNotification && typeof showToast === 'function') {
+          showToast('Could not pull from cloud right now.', 'error');
+        }
+      } finally {
+        CLOUD_SYNC.isSyncing = false;
+        if (typeof render === 'function') render();
+      }
+    }
+
     // =========================================================================
     // 3. DATE, CURRENCY & NOTIFICATION HELPERS
     // =========================================================================
@@ -423,6 +430,11 @@
           localStorage.setItem(STORAGE_KEYS.PASS_HASH, storedHash);
         }
 
+        const savedUser = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
+        if (savedUser && !state.username) {
+          state.username = savedUser;
+        }
+
         const savedInv = localStorage.getItem(STORAGE_KEYS.INVENTORY);
         state.inventory = savedInv ? JSON.parse(savedInv) : [];
 
@@ -458,8 +470,12 @@
         localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(state.inventory));
         localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
         localStorage.setItem(STORAGE_KEYS.DEBTS, JSON.stringify(state.debts));
-        localStorage.setItem(STORAGE_KEYS.FOOTER, state.receiptFooter);
-        localStorage.setItem(STORAGE_KEYS.LOGO_URL, state.customLogoSrc);
+        if (typeof state.receiptFooter !== 'undefined') {
+          localStorage.setItem(STORAGE_KEYS.FOOTER, state.receiptFooter);
+        }
+        if (typeof state.customLogoSrc !== 'undefined') {
+          localStorage.setItem(STORAGE_KEYS.LOGO_URL, state.customLogoSrc || '');
+        }
         if (state.username) {
           localStorage.setItem(STORAGE_KEYS.AUTH_USER, state.username);
         }
@@ -544,7 +560,6 @@
     function handleLogout() {
       closeBarcodeScanner();
       state.isAuthenticated = false;
-      state.username = '';
       state.showLoginPassword = false;
       state.loginError = '';
       render();
@@ -1689,6 +1704,22 @@
             </div>
             <div class="text-xs text-blue-100">
               Signed in as <span class="font-bold text-white">${state.username || 'Admin'}</span>
+            </div>
+            <div class="space-y-1.5">
+              <button
+                type="button"
+                onclick="pullSyncFromCloud(true)"
+                ${CLOUD_SYNC.isSyncing ? 'disabled' : ''}
+                class="w-full py-2 px-4 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <svg class="w-4 h-4 ${CLOUD_SYNC.isSyncing ? 'animate-spin' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                <span>${CLOUD_SYNC.isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+              </button>
+              <div class="text-[10px] font-mono text-blue-200/90 text-center truncate" title="${CLOUD_SYNC.lastSyncedAt ? 'Last synced: ' + CLOUD_SYNC.lastSyncedAt : 'Cloud sync ready'}">
+                ${CLOUD_SYNC.isSyncing ? 'Syncing with Google Sheets...' : (CLOUD_SYNC.lastSyncedAt ? `Synced: ${CLOUD_SYNC.lastSyncedAt}` : 'Cloud sync ready')}
+              </div>
             </div>
             <button
               onclick="handleLogout()"
