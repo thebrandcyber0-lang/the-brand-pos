@@ -448,9 +448,12 @@
       updateLiveClocks();
       setInterval(updateLiveClocks, 1000);
       render();
+      if (typeof pullSyncFromCloud === 'function') {
+        pullSyncFromCloud(false);
+      }
     }
 
-    function saveData() {
+    function saveData(shouldPush = true) {
       try {
         localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(state.inventory));
         localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
@@ -463,6 +466,10 @@
       } catch (err) {
         console.error('Failed to save data:', err);
         showToast('Storage warning: could not save some data locally.', 'error');
+      }
+
+      if (shouldPush && typeof pushSyncToCloud === 'function') {
+        pushSyncToCloud(true);
       }
     }
 
