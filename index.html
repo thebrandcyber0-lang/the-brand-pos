@@ -62,44 +62,48 @@
       );
     }
 
-    /* Animated Rectangular Barcode / QR Scanner Laser Ray */
-    @keyframes scanLaserMove {
-      0% {
-        top: 10%;
-        opacity: 0.75;
-      }
-      50% {
-        top: 86%;
-        opacity: 1;
-      }
-      100% {
-        top: 10%;
-        opacity: 0.75;
-      }
+    /* Rectangular Scanner Frame + Moving Ray */
+    .scanner-rect-frame {
+      position: relative;
+      width: 100%;
+      max-width: 360px;
+      height: 170px;
+      margin: 0 auto;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #0f172a;
+      border: 2px solid rgba(255, 255, 255, 0.25);
     }
+
+    .scanner-corner {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-color: #f37021;
+      z-index: 15;
+      pointer-events: none;
+    }
+    .scanner-corner.tl { top: 8px; left: 8px; border-top: 3px solid; border-left: 3px solid; border-top-left-radius: 6px; }
+    .scanner-corner.tr { top: 8px; right: 8px; border-top: 3px solid; border-right: 3px solid; border-top-right-radius: 6px; }
+    .scanner-corner.bl { bottom: 8px; left: 8px; border-bottom: 3px solid; border-left: 3px solid; border-bottom-left-radius: 6px; }
+    .scanner-corner.br { bottom: 8px; right: 8px; border-bottom: 3px solid; border-right: 3px solid; border-bottom-right-radius: 6px; }
 
     .scanner-laser-ray {
       position: absolute;
-      left: 6%;
-      right: 6%;
-      height: 3px;
-      background: linear-gradient(90deg, transparent 0%, #f37021 20%, #ff3b00 50%, #f37021 80%, transparent 100%);
-      box-shadow: 0 0 12px 3px rgba(243, 112, 33, 0.85);
-      border-radius: 9999px;
-      animation: scanLaserMove 2s ease-in-out infinite;
-      pointer-events: none;
+      left: 10px;
+      right: 10px;
+      height: 2.5px;
+      background: linear-gradient(90deg, transparent, #f37021 25%, #ff9e5e 50%, #f37021 75%, transparent);
+      box-shadow: 0 0 12px rgba(243, 112, 33, 0.95);
       z-index: 20;
+      pointer-events: none;
+      animation: scanRayMove 2.1s ease-in-out infinite;
     }
 
-    /* Hide default html5-qrcode square box so our custom rectangular frame shines */
-    #qr-reader__scan_region img {
-      display: none !important;
-    }
-    #qr-reader video {
-      width: 100% !important;
-      height: 220px !important;
-      object-fit: cover !important;
-      border-radius: 0.75rem;
+    @keyframes scanRayMove {
+      0% { top: 14px; }
+      50% { top: calc(100% - 16px); }
+      100% { top: 14px; }
     }
 
     ::-webkit-scrollbar {
@@ -150,21 +154,15 @@
       }
     }
   </style>
-  <!-- Barcode / QR Scanner -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-  <!-- Direct PDF Generator -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-  <!-- Firebase Compat SDKs for Real-Time Cross-Device Sync & Email Password Reset -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 </head>
 <body class="antialiased selection:bg-brandOrange-500 selection:text-white">
   <div id="app"></div>
 
   <script>
     // =========================================================================
-    // 1. CRYPTOGRAPHY & SECURITY UTILITIES
+    // 1. CRYPTOGRAPHY & SECURITY UTILITIES (SHA-256 Password Hashing)
     // =========================================================================
     async function hashPassword(password) {
       const salt = "TBC_NAROK_GATE_C_2026_SALT_";
@@ -176,17 +174,16 @@
     }
 
     // =========================================================================
-    // 2. STORAGE KEYS, BUSINESS CONSTANTS & STATE
+    // 2. STORAGE KEYS & APPLICATION STATE (CLEAN PRODUCTION START)
     // =========================================================================
     const STORAGE_KEYS = {
-      PASS_HASH: 'tbc_pos_pass_hash_v2',
-      AUTH_USER: 'tbc_pos_auth_user_v2',
-      INVENTORY: 'tbc_pos_inventory_clean_v2',
-      SALES: 'tbc_pos_sales_clean_v2',
-      DEBTS: 'tbc_pos_debts_clean_v2',
-      FOOTER: 'tbc_pos_footer_v2',
-      FIREBASE_CFG: 'tbc_pos_firebase_cfg_v2',
-      RESET_TOKEN: 'tbc_pos_reset_token_v2'
+      PASS_HASH: 'tbc_pos_pass_hash_v1',
+      AUTH_USER: 'tbc_pos_auth_user_v1',
+      INVENTORY: 'tbc_pos_inventory_prod_v1',
+      SALES: 'tbc_pos_sales_prod_v1',
+      DEBTS: 'tbc_pos_debts_prod_v1',
+      FOOTER: 'tbc_pos_footer_v1',
+      LOGO_URL: 'tbc_pos_logo_url_v1'
     };
 
     const BUSINESS_INFO = {
@@ -197,34 +194,31 @@
       tel: "0702502147",
       email: "thebrandcyber0@gmail.com",
       paybill: "542542",
-      accountNo: "130600"
+      accountNumber: "130600"
     };
 
     const state = {
       isAuthenticated: false,
       username: '',
       showLoginPassword: false,
+      forgotPasswordModalOpen: false,
+      resetCodeSent: '',
+      resetError: '',
       loginError: '',
-      forgotPasswordOpen: false,
-      resetStep: 'request', // 'request' | 'verify'
-      resetStatusMsg: '',
       activeTab: 'checkout',
       mobileNavOpen: false,
       liveClock: '',
       toast: null,
 
-      // Cloud Sync State (Firebase)
-      firebaseConfigText: '',
-      cloudConnected: false,
-      cloudSyncStatus: 'Local Mode',
-      db: null,
-      auth: null,
-
-      // Core Production Data (Starts completely empty)
+      // Core Production Data
       inventory: [],
       sales: [],
       debts: [],
       receiptFooter: 'Thank you. Please come again.',
+      customLogoSrc: '',
+
+      // Inventory Privacy Toggle (Hidden by default)
+      showProjectedRevenue: false,
 
       // Checkout & Scanner State
       checkoutSearch: '',
@@ -246,8 +240,6 @@
       invModalOpen: false,
       editingItem: null,
       invImageData: '',
-      invScannedSku: '',
-      showProjectedRevenue: false, // Protected by eye icon by default
 
       // Debt UI State
       debtSearch: '',
@@ -262,10 +254,10 @@
 
       // Documents Generator State
       docType: 'Invoice',
-      docNumber: 'INV-261214-001',
+      docNumber: 'INV-2026-101',
       docClientName: '',
       docClientContact: '',
-      docNotes: 'Price valid for 14 days. Prices quoted in Kenyan Shillings (KES).',
+      docNotes: 'Payment is due on receipt. Thank you for your business.',
       docSelectedInvId: '',
       docSelectedInvQty: 1,
       docCustomDesc: '',
@@ -305,7 +297,7 @@
       toastTimeout = setTimeout(() => {
         state.toast = null;
         render();
-      }, 3400);
+      }, 3200);
     }
 
     function updateLiveClocks() {
@@ -316,56 +308,16 @@
     }
 
     // =========================================================================
-    // 4. CLOUD SYNC (FIREBASE) + LOCAL INITIALIZATION
+    // 4. INITIALIZATION, AUTH & PERSISTENCE
     // =========================================================================
-    function initCloudSync(configObj) {
-      try {
-        if (!window.firebase || !configObj || !configObj.apiKey) return false;
-        if (!firebase.apps.length) {
-          firebase.initializeApp(configObj);
-        }
-        state.auth = firebase.auth();
-        state.db = firebase.firestore();
-        state.cloudConnected = true;
-        state.cloudSyncStatus = 'Cloud Sync Active';
-
-        // Real-time listener for shared phone & desktop POS state
-        state.db.collection('pos_data').doc('shared_store').onSnapshot((doc) => {
-          if (doc.exists) {
-            const data = doc.data();
-            if (Array.isArray(data.inventory)) state.inventory = data.inventory;
-            if (Array.isArray(data.sales)) state.sales = data.sales;
-            if (Array.isArray(data.debts)) state.debts = data.debts;
-            if (data.receiptFooter) state.receiptFooter = data.receiptFooter;
-
-            localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(state.inventory));
-            localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
-            localStorage.setItem(STORAGE_KEYS.DEBTS, JSON.stringify(state.debts));
-            render();
-          }
-        }, (err) => {
-          console.warn('Firestore snapshot listener warning:', err);
-        });
-
-        return true;
-      } catch (err) {
-        console.error('Firebase init error:', err);
-        state.cloudConnected = false;
-        state.cloudSyncStatus = 'Sync Config Error';
-        return false;
-      }
-    }
-
     async function initApp() {
       try {
-        // Default password hash (admin123) if none set locally
         let storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
         if (!storedHash) {
           storedHash = await hashPassword('admin123');
           localStorage.setItem(STORAGE_KEYS.PASS_HASH, storedHash);
         }
 
-        // Load clean inventory (starts empty unless user added items)
         const savedInv = localStorage.getItem(STORAGE_KEYS.INVENTORY);
         state.inventory = savedInv ? JSON.parse(savedInv) : [];
 
@@ -378,13 +330,8 @@
         const savedFooter = localStorage.getItem(STORAGE_KEYS.FOOTER);
         if (savedFooter) state.receiptFooter = savedFooter;
 
-        const savedFbCfg = localStorage.getItem(STORAGE_KEYS.FIREBASE_CFG);
-        if (savedFbCfg) {
-          state.firebaseConfigText = savedFbCfg;
-          try {
-            initCloudSync(JSON.parse(savedFbCfg));
-          } catch (e) {}
-        }
+        const savedLogo = localStorage.getItem(STORAGE_KEYS.LOGO_URL);
+        if (savedLogo) state.customLogoSrc = savedLogo;
 
         if (state.inventory.length > 0 && !state.docSelectedInvId) {
           state.docSelectedInvId = state.inventory[0].id;
@@ -404,19 +351,9 @@
         localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
         localStorage.setItem(STORAGE_KEYS.DEBTS, JSON.stringify(state.debts));
         localStorage.setItem(STORAGE_KEYS.FOOTER, state.receiptFooter);
+        localStorage.setItem(STORAGE_KEYS.LOGO_URL, state.customLogoSrc);
         if (state.username) {
           localStorage.setItem(STORAGE_KEYS.AUTH_USER, state.username);
-        }
-
-        // Push to cloud if Firebase sync is active
-        if (state.cloudConnected && state.db) {
-          state.db.collection('pos_data').doc('shared_store').set({
-            inventory: state.inventory,
-            sales: state.sales,
-            debts: state.debts,
-            receiptFooter: state.receiptFooter,
-            updatedAt: new Date().toISOString()
-          }, { merge: true }).catch(err => console.warn('Cloud push warning:', err));
         }
       } catch (err) {
         console.error('Failed to save data:', err);
@@ -435,21 +372,6 @@
         return;
       }
 
-      // If Firebase Cloud Auth is connected, authenticate via shared cloud credentials
-      if (state.cloudConnected && state.auth) {
-        try {
-          await state.auth.signInWithEmailAndPassword(BUSINESS_INFO.email, passInput);
-          state.username = userInput;
-          state.isAuthenticated = true;
-          state.loginError = '';
-          render();
-          showToast(`Welcome back, ${state.username}! (Cloud Synced)`);
-          return;
-        } catch (fbErr) {
-          // Fallback to local hash verification if offline or local password matches
-        }
-      }
-
       const inputHash = await hashPassword(passInput);
       const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
 
@@ -457,101 +379,69 @@
         state.username = userInput;
         state.isAuthenticated = true;
         state.loginError = '';
+        state.showLoginPassword = false;
+        saveData();
         render();
         showToast(`Welcome back, ${state.username}!`);
       } else {
-        state.loginError = 'Incorrect password. Please try again or reset your password.';
+        state.loginError = 'Invalid administrator password. Please try again.';
         render();
       }
     }
 
-    async function handleSendPasswordReset(e) {
-      e.preventDefault();
-      state.resetStatusMsg = '';
-
-      // 1. If Firebase Auth is configured, send real password reset email to thebrandcyber0@gmail.com
-      if (state.cloudConnected && state.auth) {
-        try {
-          await state.auth.sendPasswordResetEmail(BUSINESS_INFO.email);
-          state.resetStatusMsg = `Password reset link sent to ${BUSINESS_INFO.email}. Check your inbox and spam folder.`;
-          render();
-          return;
-        } catch (err) {
-          state.resetStatusMsg = `Could not send via cloud (${err.message}). Using local verification code below.`;
-        }
-      }
-
-      // 2. Generate time-limited 6-digit recovery code (expires in 15 minutes)
+    function openForgotPasswordModal() {
       const code = String(Math.floor(100000 + Math.random() * 900000));
-      const expiresAt = Date.now() + 15 * 60 * 1000;
-      localStorage.setItem(STORAGE_KEYS.RESET_TOKEN, JSON.stringify({ code, expiresAt }));
-
-      state.resetStep = 'verify';
-      state.resetStatusMsg = `Recovery prepared for ${BUSINESS_INFO.email}. Verification Code: ${code} (Valid for 15 mins).`;
+      state.resetCodeSent = code;
+      state.resetError = '';
+      state.forgotPasswordModalOpen = true;
       render();
     }
 
-    async function handleCompletePasswordReset(e) {
+    async function handleResetPasswordConfirm(e) {
       e.preventDefault();
       const enteredCode = document.getElementById('reset-code-input').value.trim();
       const newPass = document.getElementById('reset-new-pass').value;
-      const confirmPass = document.getElementById('reset-conf-pass').value;
+      const confirmPass = document.getElementById('reset-confirm-pass').value;
 
-      const tokenRaw = localStorage.getItem(STORAGE_KEYS.RESET_TOKEN);
-      if (!tokenRaw) {
-        state.resetStatusMsg = 'No active reset request. Please request a new code.';
+      if (enteredCode !== state.resetCodeSent) {
+        state.resetError = 'Invalid verification code.';
         render();
         return;
       }
-
-      const tokenObj = JSON.parse(tokenRaw);
-      if (Date.now() > tokenObj.expiresAt) {
-        state.resetStatusMsg = 'Reset code expired. Please request a new reset link.';
-        state.resetStep = 'request';
+      if (newPass.length < 4) {
+        state.resetError = 'New password must be at least 4 characters.';
         render();
         return;
       }
-
-      if (enteredCode !== tokenObj.code) {
-        state.resetStatusMsg = 'Invalid verification code.';
-        render();
-        return;
-      }
-
-      if (newPass.length < 4 || newPass !== confirmPass) {
-        state.resetStatusMsg = 'Passwords must match and be at least 4 characters.';
+      if (newPass !== confirmPass) {
+        state.resetError = 'Passwords do not match.';
         render();
         return;
       }
 
       const newHash = await hashPassword(newPass);
       localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
-      localStorage.removeItem(STORAGE_KEYS.RESET_TOKEN);
-
-      state.forgotPasswordOpen = false;
-      state.resetStep = 'request';
-      state.resetStatusMsg = '';
+      state.forgotPasswordModalOpen = false;
+      state.resetCodeSent = '';
+      state.resetError = '';
+      state.loginError = '';
       render();
-      showToast('Password updated! You can now sign in.');
+      showToast('Password reset complete. Sign in with your new password.');
     }
 
     function handleLogout() {
       closeBarcodeScanner();
       state.isAuthenticated = false;
-      state.username = ''; // Clear username on logout so it's always typed fresh
+      state.username = '';
+      state.showLoginPassword = false;
       state.loginError = '';
       render();
     }
 
     // =========================================================================
-    // 5. PRINTING & DIRECT PDF EXPORT HELPERS
+    // 5. PRINTING & DIRECT PDF EXPORT HELPERS (WITH ITEM VALIDATION)
     // =========================================================================
     function printElement(elementId, docTitle = '') {
-      if (elementId === 'a4-document-preview' && state.docItems.length === 0) {
-        showToast('Add at least one item before printing this document.', 'error');
-        return;
-      }
-
       const source = document.getElementById(elementId);
       if (!source) {
         showToast('Nothing found to print.', 'error');
@@ -580,11 +470,6 @@
     }
 
     function downloadElementAsPDF(elementId, fileName = 'Document') {
-      if (elementId === 'a4-document-preview' && state.docItems.length === 0) {
-        showToast('Add at least one item before generating a PDF document.', 'error');
-        return;
-      }
-
       const source = document.getElementById(elementId);
       if (!source) {
         showToast('Document preview not found.', 'error');
@@ -614,8 +499,21 @@
       });
     }
 
+    function generateDocumentAction(mode = 'pdf') {
+      if (state.docItems.length === 0) {
+        showToast('Add at least one item before generating a document.', 'error');
+        return;
+      }
+      const baseName = `${state.docNumber}_${state.docType.replace(/\s+/g, '_')}`;
+      if (mode === 'print') {
+        printElement('a4-document-preview', baseName);
+      } else {
+        downloadElementAsPDF('a4-document-preview', baseName);
+      }
+    }
+
     // =========================================================================
-    // 6. RECTANGULAR BARCODE / QR SCANNER (CHECKOUT & INVENTORY)
+    // 6. RECTANGULAR BARCODE / QR SCANNER & CHECKOUT CART LOGIC
     // =========================================================================
     let html5QrInstance = null;
 
@@ -627,7 +525,7 @@
 
       setTimeout(() => {
         if (typeof Html5Qrcode === 'undefined') {
-          state.scannerStatus = 'Camera scanner unavailable. Scan with USB scanner or type code below.';
+          state.scannerStatus = 'Camera scanner unavailable. Scan with USB scanner or enter code below.';
           const statusEl = document.getElementById('scanner-status-text');
           if (statusEl) statusEl.textContent = state.scannerStatus;
           return;
@@ -637,25 +535,23 @@
           html5QrInstance = new Html5Qrcode('qr-reader');
           html5QrInstance.start(
             { facingMode: 'environment' },
-            { fps: 12, qrbox: { width: 280, height: 120 } }, // Wide rectangular scan zone
+            { fps: 10, qrbox: { width: 280, height: 110 } },
             (decodedText) => {
               closeBarcodeScanner();
               handleScannedCode(decodedText);
             },
             () => {}
           ).then(() => {
-            state.scannerStatus = target === 'inventory'
-              ? 'Align product barcode inside the rectangular frame to capture SKU.'
-              : 'Align barcode or QR code inside the rectangular frame.';
+            state.scannerStatus = 'Align barcode or QR code inside the rectangular frame.';
             const statusEl = document.getElementById('scanner-status-text');
             if (statusEl) statusEl.textContent = state.scannerStatus;
           }).catch(() => {
-            state.scannerStatus = 'Camera permission denied or unavailable. Use USB scanner or type SKU.';
+            state.scannerStatus = 'Camera unavailable. Use USB scanner or enter code below.';
             const statusEl = document.getElementById('scanner-status-text');
             if (statusEl) statusEl.textContent = state.scannerStatus;
           });
         } catch (err) {
-          state.scannerStatus = 'Unable to start camera. Use USB scanner or type SKU.';
+          state.scannerStatus = 'Unable to start camera. Use USB scanner or enter code below.';
         }
       }, 120);
     }
@@ -677,17 +573,18 @@
       const cleaned = String(rawCode || '').trim();
       if (!cleaned) return;
 
-      // If scanning inside Add/Edit Inventory Modal, populate the SKU/Barcode input directly
       if (state.scannerTarget === 'inventory') {
-        const upperSku = cleaned.toUpperCase();
-        state.invScannedSku = upperSku;
-        const skuInput = document.getElementById('inv-sku');
-        if (skuInput) skuInput.value = upperSku;
-        showToast(`Captured SKU / Barcode: ${upperSku}`);
+        setTimeout(() => {
+          const skuInput = document.getElementById('inv-sku');
+          if (skuInput) {
+            skuInput.value = cleaned.toUpperCase();
+            skuInput.focus();
+          }
+          showToast(`Scanned SKU/Barcode: ${cleaned.toUpperCase()}`);
+        }, 60);
         return;
       }
 
-      // Otherwise handle Checkout scan
       const code = cleaned.toLowerCase();
       const matched = state.inventory.find(i =>
         (i.sku && i.sku.toLowerCase() === code) ||
@@ -707,9 +604,6 @@
       }
     }
 
-    // =========================================================================
-    // 7. CHECKOUT CART & SALES LOGIC
-    // =========================================================================
     function stepCardQty(itemId, delta) {
       const current = state.cardQtys[itemId] || 1;
       state.cardQtys[itemId] = Math.max(1, current + delta);
@@ -912,12 +806,11 @@
     }
 
     // =========================================================================
-    // 8. INVENTORY MANAGEMENT LOGIC
+    // 7. INVENTORY MANAGEMENT LOGIC (WITH IMAGE UPLOAD & SCANNER)
     // =========================================================================
     function openInventoryModal(item = null) {
       state.editingItem = item;
       state.invImageData = item && item.image ? item.image : '';
-      state.invScannedSku = item ? item.sku : '';
       state.invModalOpen = true;
       render();
     }
@@ -926,7 +819,6 @@
       state.invModalOpen = false;
       state.editingItem = null;
       state.invImageData = '';
-      state.invScannedSku = '';
       render();
     }
 
@@ -960,6 +852,20 @@
           }
         };
         img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function handleBrandLogoUpload(inputEl) {
+      const file = inputEl.files && inputEl.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        state.customLogoSrc = ev.target.result;
+        saveData();
+        render();
+        showToast('Business logo updated for documents.');
       };
       reader.readAsDataURL(file);
     }
@@ -1047,7 +953,7 @@
     }
 
     // =========================================================================
-    // 9. DEBT MANAGEMENT & WHATSAPP / SMS STATEMENT SHARING
+    // 8. DEBT MANAGEMENT & WHATSAPP / SMS STATEMENT SHARING
     // =========================================================================
     function formatKenyanPhoneForWhatsApp(rawPhone) {
       if (!rawPhone) return '';
@@ -1075,7 +981,6 @@
       const lines = [
         `*${BUSINESS_INFO.name.toUpperCase()}*`,
         `${BUSINESS_INFO.location} | Tel: ${BUSINESS_INFO.tel}`,
-        `Paybill: ${BUSINESS_INFO.paybill} | Acc: ${BUSINESS_INFO.accountNo}`,
         `--------------------------------`,
         `*CUSTOMER ACCOUNT STATEMENT*`,
         `Customer: *${debt.customerName}*`,
@@ -1097,6 +1002,7 @@
       lines.push(`Total Credit Taken: KES ${formatKES(debt.totalOwed)}`);
       lines.push(`Total Amount Paid: KES ${formatKES(debt.amountPaid)}`);
       lines.push(`*OUTSTANDING BALANCE: KES ${formatKES(debt.balance)}*`);
+      lines.push(`Paybill: ${BUSINESS_INFO.paybill} | Acc: ${BUSINESS_INFO.accountNumber}`);
       lines.push(`--------------------------------`);
       lines.push(`Thank you for your business.`);
 
@@ -1106,10 +1012,15 @@
     function shareDebtViaWhatsApp(debtId) {
       const debt = state.debts.find(d => d.id === debtId);
       if (!debt) return;
+
       const waPhone = formatKenyanPhoneForWhatsApp(debt.phone);
       const message = buildDebtStatementText(debt);
       const encodedMsg = encodeURIComponent(message);
-      const url = waPhone ? `https://wa.me/${waPhone}?text=${encodedMsg}` : `https://wa.me/?text=${encodedMsg}`;
+
+      const url = waPhone
+        ? `https://wa.me/${waPhone}?text=${encodedMsg}`
+        : `https://wa.me/?text=${encodedMsg}`;
+
       window.open(url, '_blank', 'noopener,noreferrer');
       showToast(`Opening WhatsApp statement for ${debt.customerName}...`);
     }
@@ -1117,10 +1028,15 @@
     function shareDebtViaSMS(debtId) {
       const debt = state.debts.find(d => d.id === debtId);
       if (!debt) return;
+
       const cleanPhone = (debt.phone || '').replace(/\s+/g, '');
       const plainMessage = buildDebtStatementText(debt).replace(/\*/g, '');
       const encodedMsg = encodeURIComponent(plainMessage);
-      const smsUrl = cleanPhone ? `sms:${cleanPhone}?body=${encodedMsg}` : `sms:?body=${encodedMsg}`;
+
+      const smsUrl = cleanPhone
+        ? `sms:${cleanPhone}?body=${encodedMsg}`
+        : `sms:?body=${encodedMsg}`;
+
       window.location.href = smsUrl;
       showToast(`Opening SMS message for ${debt.customerName}...`);
     }
@@ -1128,6 +1044,7 @@
     function copyDebtStatement(debtId) {
       const debt = state.debts.find(d => d.id === debtId);
       if (!debt) return;
+
       const plainText = buildDebtStatementText(debt).replace(/\*/g, '');
       const tempArea = document.createElement('textarea');
       tempArea.value = plainText;
@@ -1175,7 +1092,9 @@
       const applied = Math.min(amount, debt.balance);
       debt.amountPaid += applied;
       debt.balance = Math.max(0, debt.balance - applied);
-      if (debt.balance === 0) debt.status = 'Cleared';
+      if (debt.balance === 0) {
+        debt.status = 'Cleared';
+      }
 
       const now = getNowFormatted();
       if (!debt.ledger) debt.ledger = [];
@@ -1284,23 +1203,18 @@
     }
 
     // =========================================================================
-    // 10. DOCUMENTS GENERATOR (INVOICE, QUOTATION, DELIVERY NOTE)
+    // 9. DOCUMENTS GENERATOR (INVOICE, QUOTATION, DELIVERY NOTE)
     // =========================================================================
     function changeDocType(newType) {
       state.docType = newType;
       const prefix = newType === 'Invoice' ? 'INV' : newType === 'Quotation' ? 'QTN' : 'DN';
-      const now = new Date();
-      const yy = String(now.getFullYear()).slice(-2);
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      state.docNumber = `${prefix}-${yy}${mm}${dd}-001`;
-
+      state.docNumber = `${prefix}-2026-${String(Math.floor(100 + Math.random() * 900))}`;
       if (newType === 'Quotation') {
-        state.docNotes = 'Price valid for 14 days. Prices quoted in Kenyan Shillings (KES).';
+        state.docNotes = 'Prices quoted in Kenyan Shillings (KES). Subject to stock availability.';
       } else if (newType === 'Delivery Note') {
         state.docNotes = 'Please inspect all goods upon delivery and sign below to confirm receipt in good order.';
       } else {
-        state.docNotes = 'Price valid for 14 days. Payment is due on receipt.';
+        state.docNotes = 'Payment is due on receipt. Thank you for your business.';
       }
       render();
     }
@@ -1321,7 +1235,7 @@
       } else if (field === 'docClientContact') {
         el.textContent = value.trim() || 'Phone / Address';
       } else if (field === 'docNotes') {
-        el.textContent = value.trim() || 'Price valid for 14 days.';
+        el.textContent = value.trim() || '—';
       }
     }
 
@@ -1371,38 +1285,8 @@
     }
 
     // =========================================================================
-    // 11. SETTINGS, CLOUD SYNC & ENCRYPTION MANAGEMENT
+    // 10. SETTINGS & ENCRYPTION MANAGEMENT
     // =========================================================================
-    function handleSaveCloudConfig(e) {
-      e.preventDefault();
-      const raw = document.getElementById('firebase-cfg-input').value.trim();
-      if (!raw) {
-        localStorage.removeItem(STORAGE_KEYS.FIREBASE_CFG);
-        state.firebaseConfigText = '';
-        state.cloudConnected = false;
-        state.cloudSyncStatus = 'Local Mode';
-        render();
-        showToast('Cloud sync disconnected. Switched to local mode.');
-        return;
-      }
-
-      try {
-        const parsed = JSON.parse(raw);
-        const ok = initCloudSync(parsed);
-        if (ok) {
-          localStorage.setItem(STORAGE_KEYS.FIREBASE_CFG, raw);
-          state.firebaseConfigText = raw;
-          saveData(); // Immediately push local records to cloud
-          render();
-          showToast('Cloud Sync connected! Phone and desktop are now synchronized.');
-        } else {
-          showToast('Invalid Firebase configuration object.', 'error');
-        }
-      } catch (err) {
-        showToast('Please paste valid JSON from Firebase Project Settings.', 'error');
-      }
-    }
-
     async function handleChangePassword(e) {
       e.preventDefault();
       const currentPass = document.getElementById('set-curr-pass').value;
@@ -1430,7 +1314,7 @@
       const newHash = await hashPassword(newPass);
       localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
       e.target.reset();
-      showToast('Admin password updated!');
+      showToast('Admin password encrypted & updated!');
     }
 
     function exportBackupJSON() {
@@ -1448,51 +1332,103 @@
       a.download = `TheBrandCyber_Backup_${getNowFormatted().isoDate}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('Local backup downloaded.');
+      showToast('Encrypted local backup downloaded.');
     }
 
     function clearAllData() {
       localStorage.removeItem(STORAGE_KEYS.INVENTORY);
       localStorage.removeItem(STORAGE_KEYS.SALES);
       localStorage.removeItem(STORAGE_KEYS.DEBTS);
-      state.inventory = [];
-      state.sales = [];
-      state.debts = [];
-      saveData();
-      render();
+      initApp();
       showToast('All inventory, sales, and debt records cleared.');
     }
 
     // =========================================================================
-    // 12. EXACT BRAND LOGO & UI COMPONENTS
+    // 11. UI COMPONENTS & VIEWS
     // =========================================================================
-    function BrandLogoSVG(sizeClass = "w-36 h-16") {
+    function BrandLogoSVG(sizeClass = "w-14 h-14") {
+      if (state.customLogoSrc) {
+        return `
+          <div class="${sizeClass} rounded-2xl border-2 border-brandOrange-500 bg-white flex items-center justify-center p-1 shadow-sm overflow-hidden select-none">
+            <img src="${state.customLogoSrc}" alt="${BUSINESS_INFO.name} Logo" class="w-full h-full object-contain" />
+          </div>
+        `;
+      }
+
       return `
-        <div class="${sizeClass} inline-flex items-center justify-center bg-white rounded-xl p-1 select-none">
-          <svg viewBox="0 0 320 140" class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
-            <!-- Blue Upper Curve & Right Loop of 'B' -->
-            <path d="M22 38 C36 16, 78 14, 96 36 C108 50, 104 68, 92 76 C106 84, 108 106, 94 120 L80 112 C90 100, 88 86, 74 82 C66 80, 58 84, 54 90 L44 82 C54 70, 68 68, 80 68 C88 62, 88 50, 80 42 C66 28, 42 30, 32 46 Z" fill="#0033ff"/>
-            <!-- Orange Horizontal Top Bar -->
-            <polygon points="34,42 98,42 94,54 26,54" fill="#f37021"/>
-            <!-- Orange Center Vertical Stem -->
-            <rect x="47" y="58" width="14" height="32" fill="#f37021"/>
-            <!-- Orange Left Swoosh Curve -->
-            <path d="M18 66 C26 84, 48 92, 72 84 L74 94 C44 104, 18 92, 10 70 Z" fill="#f37021"/>
-            <!-- Orange Bottom Pedestal Base -->
-            <polygon points="32,96 76,96 96,116 14,116" fill="#f37021"/>
-            <!-- Brand Typography: THE BRAND CYBER -->
-            <text x="114" y="48" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="800" fill="#f37021" letter-spacing="0.5">THE</text>
-            <text x="114" y="84" font-family="Inter, Arial, sans-serif" font-size="40" font-weight="800" fill="#f37021" letter-spacing="0.5">BRAND</text>
-            <text x="114" y="116" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="400" fill="#0033ff" letter-spacing="2">CYBER</text>
+        <div class="${sizeClass} rounded-2xl border-2 border-brandOrange-500 bg-white flex items-center justify-center p-1.5 shadow-sm select-none">
+          <svg viewBox="0 0 110 100" class="w-full h-full">
+            <path d="M18 20 H44 C53 20 58 25 58 32 C58 38 53 42 47 43 C55 44 60 50 60 58 C60 67 52 73 41 73 H18 Z" fill="none" stroke="#004aad" stroke-width="7.5" stroke-linejoin="round"/>
+            <path d="M16 44 H48" stroke="#f37021" stroke-width="7.5" stroke-linecap="round"/>
+            <path d="M14 78 L36 62 L56 78 Z" fill="#f37021"/>
+            <text x="64" y="31" font-family="Inter, sans-serif" font-size="11" font-weight="800" fill="#f37021">THE</text>
+            <text x="64" y="48" font-family="Inter, sans-serif" font-size="14" font-weight="900" fill="#f37021">BRAND</text>
+            <text x="64" y="64" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#004aad">CYBER</text>
           </svg>
         </div>
       `;
     }
 
-    function EyeIconSVG(isOpen) {
-      return isOpen
-        ? `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>`
-        : `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>`;
+    function EyeIconSVG(open = false) {
+      if (open) {
+        return `
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/>
+          </svg>
+        `;
+      }
+      return `
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+        </svg>
+      `;
+    }
+
+    function renderForgotPasswordModal() {
+      if (!state.forgotPasswordModalOpen) return '';
+      return `
+        <div class="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 space-y-4">
+            <div class="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 class="text-lg font-extrabold text-slate-900">Reset Password</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Target email: <strong class="text-brandBlue-700">${BUSINESS_INFO.email}</strong></p>
+              </div>
+              <button onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
+            </div>
+
+            <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700 space-y-1">
+              <p>Verification code generated for <strong>${BUSINESS_INFO.email}</strong>: <span class="font-mono font-extrabold text-brandBlue-700">${state.resetCodeSent}</span></p>
+              <p class="text-[11px] text-slate-500">Note: Static GitHub Pages cannot send emails directly without a backend mail service/API hook.</p>
+            </div>
+
+            <form onsubmit="handleResetPasswordConfirm(event)" class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Verification Code</label>
+                <input id="reset-code-input" type="text" required placeholder="Enter 6-digit code" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">New Password</label>
+                <input id="reset-new-pass" type="password" required placeholder="Enter new password" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
+                <input id="reset-confirm-pass" type="password" required placeholder="Confirm new password" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+
+              ${state.resetError ? `
+                <div class="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">${state.resetError}</div>
+              ` : ''}
+
+              <div class="pt-2 flex justify-end gap-2">
+                <button type="button" onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold cursor-pointer">Save New Password</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
     }
 
     function renderLoginScreen() {
@@ -1500,13 +1436,863 @@
         <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-200 via-blue-50 to-orange-50">
           <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border-t-4 border-brandOrange-500 p-8 sm:p-10">
             <div class="flex flex-col items-center text-center">
-              ${BrandLogoSVG("w-44 h-20 mb-3")}
-              <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">${BUSINESS_INFO.name}</h1>
-              <p class="text-xs text-slate-500 mt-1 font-medium">Point of Sale System · ${BUSINESS_INFO.location}</p>
+              ${BrandLogoSVG("w-20 h-20 mb-5")}
+              <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">${BUSINESS_INFO.name}</h1>
+              <p class="text-sm text-slate-500 mt-1.5 font-medium">Point of Sale System · ${BUSINESS_INFO.location}</p>
             </div>
 
-            ${!state.forgotPasswordOpen ? `
-              <form onsubmit="handleLogin(event)" class="mt-7 space-y-4">
-                <div>
-                  <label class="block text-sm font-semibold text-slate-700 mb-1.5">Username</label>
+            <form onsubmit="handleLogin(event)" class="mt-8 space-y-5">
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">Username</label>
+                <input
+                  id="login-username"
+                  type="text"
+                  value="${state.username}"
+                  required
+                  autocomplete="off"
+                  placeholder="Enter your username"
+                  class="w-full px-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-brandBlue-600 focus:bg-white transition"
+                />
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label class="block text-sm font-semibold text-slate-700">Password</label>
+                  <button
+                    type="button"
+                    onclick="openForgotPasswordModal()"
+                    class="text-xs font-bold text-brandBlue-600 hover:text-brandBlue-800 hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <div class="relative">
                   <input
+                    id="login-password"
+                    type="${state.showLoginPassword ? 'text' : 'password'}"
+                    required
+                    placeholder="Enter your password"
+                    class="w-full pr-11 pl-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-brandBlue-600 focus:bg-white transition"
+                  />
+                  <button
+                    type="button"
+                    onclick="state.showLoginPassword = !state.showLoginPassword; render();"
+                    aria-label="Toggle password visibility"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-brandBlue-700 cursor-pointer"
+                  >
+                    ${EyeIconSVG(state.showLoginPassword)}
+                  </button>
+                </div>
+                <p class="text-[11px] text-slate-400 mt-1.5">SHA-256 protected sign-in · Recovery to ${BUSINESS_INFO.email}</p>
+              </div>
+
+              ${state.loginError ? `
+                <div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  ${state.loginError}
+                </div>
+              ` : ''}
+
+              <button
+                type="submit"
+                class="w-full py-3.5 px-6 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 active:scale-[0.99] text-white font-bold text-base shadow-lg shadow-brandOrange-500/30 transition cursor-pointer"
+              >
+                Sign In
+              </button>
+            </form>
+          </div>
+        </div>
+        ${renderForgotPasswordModal()}
+      `;
+    }
+
+    function renderSidebar() {
+      const navItems = [
+        { id: 'checkout', label: 'Checkout', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/>` },
+        { id: 'inventory', label: 'Inventory', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>` },
+        { id: 'debts', label: 'Debts', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/>` },
+        { id: 'sales', label: 'Sales history', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>` },
+        { id: 'daily', label: 'Daily records', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>` },
+        { id: 'reports', label: 'Reports', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>` },
+        { id: 'documents', label: 'Documents', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>` },
+        { id: 'settings', label: 'Settings', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>` },
+      ];
+
+      const pendingDebtsCount = state.debts.filter(d => d.balance > 0).length;
+
+      return `
+        <div class="lg:hidden sidebar-gradient text-white px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-md no-print">
+          <div>
+            <div class="font-extrabold text-base tracking-tight">${BUSINESS_INFO.shortName}</div>
+            <div class="text-[11px] text-blue-200">Point of Sale · <span class="live-clock-text font-mono">${state.liveClock}</span></div>
+          </div>
+          <button onclick="state.mobileNavOpen = !state.mobileNavOpen; render();" class="p-2 rounded-xl bg-white/10 hover:bg-white/20">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
+            </svg>
+          </button>
+        </div>
+
+        <aside class="${state.mobileNavOpen ? 'fixed inset-0 z-40 flex' : 'hidden'} lg:flex lg:w-64 lg:shrink-0 sidebar-gradient text-white flex-col justify-between min-h-screen select-none no-print">
+          <div>
+            <div class="p-6 flex items-center justify-between border-b border-white/10">
+              <div>
+                <h1 class="text-xl font-extrabold tracking-tight text-white">${BUSINESS_INFO.shortName}</h1>
+                <p class="text-xs text-blue-200 font-medium mt-0.5">Point of Sale</p>
+              </div>
+              <button onclick="state.mobileNavOpen = false; render();" class="lg:hidden p-1.5 rounded-lg bg-white/10 text-white">✕</button>
+            </div>
+
+            <nav class="mt-4 px-3 space-y-1">
+              ${navItems.map(item => {
+                const isActive = state.activeTab === item.id;
+                return `
+                  <button
+                    onclick="state.activeTab = '${item.id}'; state.mobileNavOpen = false; render();"
+                    class="w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold transition cursor-pointer relative ${
+                      isActive
+                        ? 'bg-white/15 text-white shadow-sm'
+                        : 'text-blue-100 hover:bg-white/10 hover:text-white'
+                    }"
+                  >
+                    ${isActive ? `<span class="absolute left-0 top-2 bottom-2 w-1 bg-brandOrange-500 rounded-r-full"></span>` : ''}
+                    <span class="flex items-center gap-3.5">
+                      <svg class="w-5 h-5 ${isActive ? 'text-brandOrange-400' : 'text-blue-200'}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        ${item.icon}
+                      </svg>
+                      <span>${item.label}</span>
+                    </span>
+                    ${item.id === 'debts' && pendingDebtsCount > 0 ? `
+                      <span class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-brandOrange-500 text-white">${pendingDebtsCount}</span>
+                    ` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </nav>
+          </div>
+
+          <div class="p-4 m-3 rounded-2xl bg-black/15 border border-white/10 space-y-3">
+            <div class="text-[11px] font-mono text-blue-200 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span class="live-clock-text">${state.liveClock}</span>
+            </div>
+            <div class="text-xs text-blue-100">
+              Signed in as <span class="font-bold text-white">${state.username || 'Admin'}</span>
+            </div>
+            <button
+              onclick="handleLogout()"
+              class="w-full py-2.5 px-4 rounded-xl border border-white/25 hover:bg-white/10 text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
+              </svg>
+              <span>Log out</span>
+            </button>
+          </div>
+        </aside>
+      `;
+    }
+
+    function renderCheckoutView() {
+      const categories = ['All', 'Stationery', 'Cyber Services', 'Printing', 'Accessories'];
+      const query = state.checkoutSearch.toLowerCase();
+
+      const filteredItems = state.inventory.filter(item => {
+        const matchesCat = state.checkoutCategory === 'All' || item.category === state.checkoutCategory;
+        const matchesSearch = item.name.toLowerCase().includes(query) || (item.sku && item.sku.toLowerCase().includes(query));
+        return matchesCat && matchesSearch;
+      });
+
+      const cartSubtotal = state.cart.reduce((sum, item) => sum + (item.sellPrice * item.qty), 0);
+      const cartCount = state.cart.reduce((sum, item) => sum + item.qty, 0);
+      const tenderedNum = parseFloat(state.cashTendered);
+      const changeDue = (!isNaN(tenderedNum) && tenderedNum >= cartSubtotal) ? (tenderedNum - cartSubtotal) : 0;
+
+      return `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <div class="xl:col-span-8 space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">Checkout</h2>
+                <p class="text-xs text-slate-500">${BUSINESS_INFO.name} · ${BUSINESS_INFO.location}</p>
+              </div>
+              <div class="text-xs font-mono bg-white px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 shadow-2xs">
+                Live Time: <span class="font-bold text-brandBlue-600 live-clock-text">${state.liveClock}</span>
+              </div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+              <div class="flex items-center gap-2">
+                <input
+                  id="checkout-search-input"
+                  type="text"
+                  value="${state.checkoutSearch}"
+                  oninput="state.checkoutSearch = this.value; render();"
+                  onkeydown="if(event.key === 'Enter'){ event.preventDefault(); handleScannedCode(this.value); }"
+                  placeholder="Search item name, SKU, or scan barcode..."
+                  class="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                />
+                <button
+                  type="button"
+                  onclick="openBarcodeScanner('checkout')"
+                  title="Scan Barcode / QR with Camera"
+                  class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-bold text-xs flex items-center gap-2 shrink-0 shadow-xs cursor-pointer"
+                >
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/>
+                  </svg>
+                  <span>Scan</span>
+                </button>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${categories.map(cat => `
+                  <button
+                    onclick="state.checkoutCategory = '${cat}'; render();"
+                    class="px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                      state.checkoutCategory === cat
+                        ? 'bg-brandOrange-500 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }"
+                  >
+                    ${cat === 'All' ? 'All items' : cat}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            ${state.inventory.length === 0 ? `
+              <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-3">
+                <p class="text-base font-extrabold text-slate-800">No items in your catalog yet</p>
+                <p class="text-xs text-slate-500 max-w-md mx-auto">Add your stationery products, barcodes/SKUs, and cyber services in the Inventory tab to start billing.</p>
+                <button
+                  onclick="state.activeTab = 'inventory'; openInventoryModal(null);"
+                  class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                >
+                  + Add Your First Item
+                </button>
+              </div>
+            ` : `
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+              ${filteredItems.map(item => {
+                const qty = state.cardQtys[item.id] || 1;
+                const outOfStock = item.trackStock && item.stock <= 0;
+                return `
+                  <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:shadow-md transition flex flex-col justify-between">
+                    <div>
+                      ${item.image ? `
+                        <div class="rounded-xl h-28 overflow-hidden bg-slate-100 border border-slate-100">
+                          <img src="${item.image}" alt="${item.name}" class="w-full h-full object-cover" />
+                        </div>
+                      ` : `
+                        <div class="${item.badgeColor || 'bg-brandBlue-600'} rounded-xl h-28 p-3 flex items-center justify-center text-center text-white font-extrabold text-sm tracking-wide whitespace-pre-line shadow-inner">
+                          ${item.badgeText || item.name}
+                        </div>
+                      `}
+                      <h3 class="mt-3 font-extrabold text-slate-900 text-sm leading-snug">${item.name}</h3>
+                      <p class="text-[11px] text-slate-400 font-mono mt-0.5">${item.sku} · ${item.unit}</p>
+                      <div class="mt-2 flex items-baseline justify-between">
+                        <span class="text-base font-extrabold text-brandBlue-700 font-mono">KES ${formatKES(item.sellPrice)}</span>
+                        <span class="text-[11px] font-semibold ${
+                          !item.trackStock ? 'text-emerald-600' : item.stock <= 10 ? 'text-red-600 font-bold' : 'text-slate-500'
+                        }">
+                          ${item.trackStock ? `${item.stock} in stock` : 'Unlimited service'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <div class="flex items-center border border-slate-200 rounded-xl bg-slate-50">
+                        <button onclick="stepCardQty('${item.id}', -1)" class="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 font-bold cursor-pointer">−</button>
+                        <span class="px-2 text-xs font-extrabold font-mono">${qty}</span>
+                        <button onclick="stepCardQty('${item.id}', 1)" class="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 font-bold cursor-pointer">+</button>
+                      </div>
+                      <button
+                        onclick="addToCart('${item.id}')"
+                        ${outOfStock ? 'disabled' : ''}
+                        class="flex-1 py-2 px-3 rounded-xl font-bold text-xs text-white transition cursor-pointer ${
+                          outOfStock ? 'bg-slate-300 cursor-not-allowed' : 'bg-brandOrange-500 hover:bg-brandOrange-600 shadow-xs'
+                        }"
+                      >
+                        ${outOfStock ? 'Out of stock' : 'Add'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+            `}
+          </div>
+
+          <div class="xl:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-md p-5 sticky top-6 space-y-5">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 class="text-lg font-extrabold text-slate-900">Current Sale</h3>
+                <p class="text-xs text-slate-500">${cartCount} item(s) in basket</p>
+              </div>
+              ${state.cart.length > 0 ? `
+                <button onclick="clearCart()" class="text-xs font-bold text-red-500 hover:text-red-700 cursor-pointer">Clear all</button>
+              ` : ''}
+            </div>
+
+            <div class="max-h-60 overflow-y-auto divide-y divide-slate-100 pr-1">
+              ${state.cart.length === 0 ? `
+                <div class="py-8 text-center text-slate-400 text-xs">
+                  No items selected yet.<br/>Click <strong>Add</strong> on any product or service.
+                </div>
+              ` : state.cart.map(c => `
+                <div class="py-2.5 flex items-center justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <p class="text-xs font-bold text-slate-900 truncate">${c.name}</p>
+                    <p class="text-[11px] font-mono text-slate-500">KES ${formatKES(c.sellPrice)} each</p>
+                  </div>
+                  <div class="flex items-center border border-slate-200 rounded-lg bg-slate-50">
+                    <button onclick="updateCartQty('${c.id}', -1)" class="px-2 py-1 text-xs font-bold text-slate-600 cursor-pointer">−</button>
+                    <span class="px-1.5 text-xs font-mono font-bold">${c.qty}</span>
+                    <button onclick="updateCartQty('${c.id}', 1)" class="px-2 py-1 text-xs font-bold text-slate-600 cursor-pointer">+</button>
+                  </div>
+                  <div class="text-right min-w-[68px]">
+                    <p class="text-xs font-mono font-extrabold text-slate-900">${formatKES(c.sellPrice * c.qty)}</p>
+                  </div>
+                  <button onclick="removeFromCart('${c.id}')" class="text-slate-400 hover:text-red-500 text-xs font-bold px-1 cursor-pointer">✕</button>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="pt-3 border-t border-slate-100 space-y-2">
+              <div class="flex items-center justify-between">
+                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Customer Details</label>
+                <span class="text-[10px] text-slate-400">${state.paymentMethod === 'Debt' ? 'Required for Debt' : 'Optional'}</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  list="existing-debtors-list"
+                  value="${state.checkoutCustomerName}"
+                  oninput="state.checkoutCustomerName = this.value; const match = state.debts.find(d => d.customerName.toLowerCase() === this.value.trim().toLowerCase()); if (match && match.phone) { state.checkoutCustomerPhone = match.phone; const phEl = document.getElementById('checkout-cust-phone'); if (phEl) phEl.value = match.phone; }"
+                  placeholder="${state.paymentMethod === 'Debt' ? 'Customer Name *' : 'Customer Name'}"
+                  class="w-full px-3 py-2 rounded-xl border ${state.paymentMethod === 'Debt' ? 'border-brandOrange-400 bg-orange-50/40' : 'border-slate-200 bg-slate-50'} text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                />
+                <input
+                  id="checkout-cust-phone"
+                  type="text"
+                  value="${state.checkoutCustomerPhone}"
+                  oninput="state.checkoutCustomerPhone = this.value;"
+                  placeholder="Phone (e.g. 0712...)"
+                  class="w-full px-3 py-2 rounded-xl border ${state.paymentMethod === 'Debt' ? 'border-brandOrange-400 bg-orange-50/40' : 'border-slate-200 bg-slate-50'} text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                />
+              </div>
+              <datalist id="existing-debtors-list">
+                ${state.debts.map(d => `<option value="${d.customerName}"></option>`).join('')}
+              </datalist>
+            </div>
+
+            <div class="pt-3 border-t border-slate-100 space-y-3">
+              <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Payment Method</label>
+              <div class="grid grid-cols-3 gap-2">
+                ${['Cash', 'M-PESA', 'Debt'].map(method => `
+                  <button
+                    type="button"
+                    onclick="state.paymentMethod = '${method}'; render();"
+                    class="py-2.5 px-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+                      state.paymentMethod === method
+                        ? 'bg-brandBlue-600 text-white border-brandBlue-600 shadow-xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }"
+                  >
+                    ${method === 'Debt' ? 'Credit / Debt' : method}
+                  </button>
+                `).join('')}
+              </div>
+
+              ${state.paymentMethod === 'Cash' ? `
+                <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-semibold text-slate-600">Cash Tendered (KES)</span>
+                    <input
+                      type="number"
+                      value="${state.cashTendered}"
+                      oninput="state.cashTendered = this.value; render();"
+                      placeholder="${cartSubtotal}"
+                      class="w-28 px-2.5 py-1.5 rounded-lg border border-slate-300 text-right font-mono font-bold text-xs"
+                    />
+                  </div>
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-semibold text-slate-600">Balance / Change</span>
+                    <span class="font-mono font-extrabold text-emerald-600">KES ${formatKES(changeDue)}</span>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${state.paymentMethod === 'M-PESA' ? `
+                <div class="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 space-y-1.5">
+                  <div class="text-[11px] font-bold text-emerald-900">
+                    Paybill: <span class="font-mono">${BUSINESS_INFO.paybill}</span> · Acc: <span class="font-mono">${BUSINESS_INFO.accountNumber}</span>
+                  </div>
+                  <label class="block text-[11px] font-bold text-emerald-800">M-PESA Confirmation Code (Optional)</label>
+                  <input
+                    type="text"
+                    value="${state.mpesaRef}"
+                    oninput="state.mpesaRef = this.value.toUpperCase();"
+                    placeholder="e.g. SLB89K2M1P"
+                    class="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white font-mono text-xs uppercase focus:outline-none"
+                  />
+                </div>
+              ` : ''}
+
+              ${state.paymentMethod === 'Debt' ? `
+                <div class="bg-orange-50/80 p-3 rounded-xl border border-orange-200 text-[11px] text-brandOrange-700 font-semibold">
+                  Automatically logs this order into <strong>Debt Management</strong> under <strong>${state.checkoutCustomerName.trim() || 'the customer name entered above'}</strong>.
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="pt-4 border-t border-slate-200 space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-bold text-slate-600">TOTAL</span>
+                <span class="text-2xl font-extrabold font-mono text-brandBlue-700">KES ${formatKES(cartSubtotal)}</span>
+              </div>
+
+              <button
+                onclick="completeSale()"
+                class="w-full py-3.5 px-5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-brandOrange-500/25 transition cursor-pointer"
+              >
+                Complete Sale & Print Receipt
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderInventoryView() {
+      const q = state.invSearch.toLowerCase();
+      const items = state.inventory.filter(i =>
+        i.name.toLowerCase().includes(q) || (i.sku && i.sku.toLowerCase().includes(q)) || i.category.toLowerCase().includes(q)
+      );
+
+      const lowStockCount = state.inventory.filter(i => i.trackStock && i.stock <= 10).length;
+      const totalStockValue = state.inventory.reduce((sum, i) => sum + (i.trackStock ? i.stock * i.sellPrice : 0), 0);
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-2xl font-extrabold text-slate-900">Inventory & Services</h2>
+              <p class="text-xs text-slate-500">Manage stationery stock levels, barcodes/SKUs, buying/selling prices, and cyber services</p>
+            </div>
+            <button
+              onclick="openInventoryModal(null)"
+              class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white font-bold text-xs shadow-sm cursor-pointer"
+            >
+              + Add New Item / Service
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200">
+              <p class="text-xs font-semibold text-slate-500">Total Catalog Items</p>
+              <p class="text-2xl font-extrabold text-brandBlue-700 mt-1">${state.inventory.length}</p>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200">
+              <p class="text-xs font-semibold text-slate-500">Low Stock Alerts (≤ 10)</p>
+              <p class="text-2xl font-extrabold ${lowStockCount > 0 ? 'text-brandOrange-600' : 'text-emerald-600'} mt-1">${lowStockCount}</p>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-semibold text-slate-500">Total Projected Revenue</p>
+                <button
+                  type="button"
+                  onclick="state.showProjectedRevenue = !state.showProjectedRevenue; render();"
+                  aria-label="Toggle projected revenue visibility"
+                  class="p-1.5 rounded-lg text-slate-500 hover:text-brandBlue-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  ${EyeIconSVG(state.showProjectedRevenue)}
+                </button>
+              </div>
+              <p class="text-2xl font-extrabold text-slate-900 font-mono mt-1">
+                ${state.showProjectedRevenue ? `KES ${formatKES(totalStockValue)}` : '••••••••'}
+              </p>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-slate-100">
+              <input
+                type="text"
+                value="${state.invSearch}"
+                oninput="state.invSearch = this.value; render();"
+                placeholder="Filter inventory by name, SKU/barcode, or category..."
+                class="w-full sm:w-96 px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+              />
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-50 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                    <th class="py-3 px-4">Photo</th>
+                    <th class="py-3 px-4">SKU / Barcode</th>
+                    <th class="py-3 px-4">Item / Service Name</th>
+                    <th class="py-3 px-4">Category</th>
+                    <th class="py-3 px-4 text-right">Buying (KES)</th>
+                    <th class="py-3 px-4 text-right">Selling (KES)</th>
+                    <th class="py-3 px-4 text-center">In Stock</th>
+                    <th class="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 text-sm">
+                  ${items.length === 0 ? `
+                    <tr>
+                      <td colspan="8" class="py-10 text-center text-slate-400 text-xs">No inventory items yet. Click <strong>+ Add New Item / Service</strong> above to get started.</td>
+                    </tr>
+                  ` : items.map(item => `
+                    <tr class="hover:bg-slate-50/70">
+                      <td class="py-2.5 px-4">
+                        ${item.image
+                          ? `<img src="${item.image}" alt="${item.name}" class="w-10 h-10 rounded-lg object-cover border border-slate-200" />`
+                          : `<div class="w-10 h-10 rounded-lg ${item.badgeColor || 'bg-brandBlue-600'} text-white text-[10px] font-extrabold flex items-center justify-center">${item.name.slice(0, 3).toUpperCase()}</div>`
+                        }
+                      </td>
+                      <td class="py-3 px-4 font-mono text-xs text-slate-500">${item.sku}</td>
+                      <td class="py-3 px-4 font-bold text-slate-900">${item.name}</td>
+                      <td class="py-3 px-4 text-xs text-slate-600">${item.category}</td>
+                      <td class="py-3 px-4 text-right font-mono text-xs text-slate-500">${formatKES(item.buyPrice)}</td>
+                      <td class="py-3 px-4 text-right font-mono font-bold text-brandBlue-700">${formatKES(item.sellPrice)}</td>
+                      <td class="py-3 px-4 text-center">
+                        ${!item.trackStock
+                          ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-brandBlue-700">Service</span>`
+                          : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${item.stock <= 10 ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-700'}">${item.stock} ${item.unit}</span>`
+                        }
+                      </td>
+                      <td class="py-3 px-4 text-right space-x-2">
+                        <button onclick="editInventoryItemById('${item.id}')" class="text-xs font-bold text-brandBlue-600 hover:underline cursor-pointer">Edit</button>
+                        <button onclick="deleteInventoryItem('${item.id}')" class="text-xs font-bold text-red-500 hover:underline cursor-pointer">Delete</button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        ${state.invModalOpen ? `
+          <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 max-h-[92vh] overflow-y-auto">
+              <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 class="text-lg font-extrabold text-slate-900">${state.editingItem ? 'Edit Item' : 'Add Inventory Item / Service'}</h3>
+                <button onclick="closeInventoryModal()" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
+              </div>
+              <form onsubmit="saveInventoryItem(event)" class="mt-4 space-y-4">
+                <div class="flex items-center gap-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div id="inv-image-preview" class="w-16 h-16 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-xs text-slate-400 overflow-hidden shrink-0">
+                    ${state.invImageData
+                      ? `<img src="${state.invImageData}" class="w-full h-full object-cover" />`
+                      : `<span>No photo</span>`
+                    }
+                  </div>
+                  <div class="flex-1 space-y-1">
+                    <label class="block text-xs font-bold text-slate-700">Item Photo (Optional)</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onchange="handleInventoryImageUpload(this)"
+                      class="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-brandBlue-50 file:text-brandBlue-700 hover:file:bg-brandBlue-100 cursor-pointer"
+                    />
+                    ${state.invImageData ? `
+                      <button type="button" onclick="state.invImageData = ''; render();" class="text-[11px] font-bold text-red-500 hover:underline">Remove photo</button>
+                    ` : ''}
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Item / Service Name *</label>
+                    <input id="inv-name" type="text" required value="${state.editingItem ? state.editingItem.name : ''}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">SKU / Barcode</label>
+                    <div class="flex gap-1.5">
+                      <input id="inv-sku" type="text" placeholder="Scan or type barcode" value="${state.editingItem ? state.editingItem.sku : ''}" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                      <button
+                        type="button"
+                        onclick="openBarcodeScanner('inventory')"
+                        title="Scan Barcode / QR"
+                        class="px-3 py-2 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        Scan
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                    <select id="inv-category" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                      ${['Stationery', 'Cyber Services', 'Printing', 'Accessories'].map(c => `
+                        <option value="${c}" ${state.editingItem && state.editingItem.category === c ? 'selected' : ''}>${c}</option>
+                      `).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Buying Price (KES)</label>
+                    <input id="inv-buy" type="number" step="0.01" value="${state.editingItem ? state.editingItem.buyPrice : '0'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Selling Price (KES) *</label>
+                    <input id="inv-sell" type="number" step="0.01" required value="${state.editingItem ? state.editingItem.sellPrice : ''}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Unit (e.g. pc, ream, page)</label>
+                    <input id="inv-unit" type="text" value="${state.editingItem ? state.editingItem.unit : 'pc'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Opening Stock Qty</label>
+                    <input id="inv-stock" type="number" value="${state.editingItem ? state.editingItem.stock : '20'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                  </div>
+                </div>
+                <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input id="inv-track" type="checkbox" ${!state.editingItem || state.editingItem.trackStock ? 'checked' : ''} />
+                  Track physical stock count (uncheck for cyber/typing services)
+                </label>
+                <div class="pt-3 flex justify-end gap-2">
+                  <button type="button" onclick="closeInventoryModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
+                  <button type="submit" class="px-5 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-bold cursor-pointer">Save Item</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function renderDebtsView() {
+      const q = state.debtSearch.toLowerCase();
+      const filteredDebts = state.debts.filter(d =>
+        d.customerName.toLowerCase().includes(q) || (d.phone && d.phone.includes(q)) || d.itemsSummary.toLowerCase().includes(q)
+      );
+
+      const totalOutstanding = state.debts.reduce((sum, d) => sum + d.balance, 0);
+      const activeDebtObj = state.debts.find(d => d.id === state.activeDebtModal);
+      const historyDebtObj = state.debts.find(d => d.id === state.activeDebtHistoryModal);
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-2xl font-extrabold text-slate-900">Debt Management</h2>
+              <p class="text-xs text-slate-500">Automatic customer credit ledger with one-click WhatsApp & SMS statement sharing</p>
+            </div>
+            <button
+              onclick="state.newDebtModalOpen = true; render();"
+              class="px-5 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-bold text-xs shadow-sm cursor-pointer"
+            >
+              + Log New Customer Debt
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="bg-white p-5 rounded-2xl border border-slate-200">
+              <p class="text-xs font-semibold text-slate-500">Total Unpaid Customer Balances</p>
+              <p class="text-2xl font-extrabold font-mono text-brandOrange-600 mt-1">KES ${formatKES(totalOutstanding)}</p>
+            </div>
+            <div class="bg-white p-5 rounded-2xl border border-slate-200">
+              <p class="text-xs font-semibold text-slate-500">Customers with Active Credit</p>
+              <p class="text-2xl font-extrabold text-brandBlue-700 mt-1">${state.debts.filter(d => d.balance > 0).length}</p>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-slate-100">
+              <input
+                type="text"
+                value="${state.debtSearch}"
+                oninput="state.debtSearch = this.value; render();"
+                placeholder="Search customer name, phone number, or items..."
+                class="w-full sm:w-96 px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+              />
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-50 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                    <th class="py-3 px-4">Date</th>
+                    <th class="py-3 px-4">Customer & Phone</th>
+                    <th class="py-3 px-4">Items / Services</th>
+                    <th class="py-3 px-4 text-right">Total (KES)</th>
+                    <th class="py-3 px-4 text-right">Paid (KES)</th>
+                    <th class="py-3 px-4 text-right">Balance (KES)</th>
+                    <th class="py-3 px-4 text-right">History & Share</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 text-sm">
+                  ${filteredDebts.length === 0 ? `
+                    <tr><td colspan="7" class="py-10 text-center text-slate-400 text-xs">No customer debt records found.</td></tr>
+                  ` : filteredDebts.map(d => `
+                    <tr class="hover:bg-slate-50/70">
+                      <td class="py-3 px-4 font-mono text-xs text-slate-500 whitespace-nowrap">${d.date}</td>
+                      <td class="py-3 px-4">
+                        <p class="font-bold text-slate-900">${d.customerName}</p>
+                        <p class="text-xs font-mono text-slate-500">${d.phone || 'No phone saved'}</p>
+                      </td>
+                      <td class="py-3 px-4 text-xs text-slate-600 max-w-xs truncate" title="${d.itemsSummary}">${d.itemsSummary}</td>
+                      <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap">${formatKES(d.totalOwed)}</td>
+                      <td class="py-3 px-4 text-right font-mono text-xs text-emerald-600 whitespace-nowrap">${formatKES(d.amountPaid)}</td>
+                      <td class="py-3 px-4 text-right font-mono font-extrabold whitespace-nowrap ${d.balance > 0 ? 'text-brandOrange-600' : 'text-emerald-600'}">
+                        ${formatKES(d.balance)}
+                      </td>
+                      <td class="py-3 px-4 text-right whitespace-nowrap">
+                        <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            onclick="openDebtHistoryModal('${d.id}')"
+                            title="View Full Date History"
+                            class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+                          >
+                            History
+                          </button>
+                          <button
+                            onclick="shareDebtViaWhatsApp('${d.id}')"
+                            title="Send Statement via WhatsApp"
+                            class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            WhatsApp
+                          </button>
+                          <button
+                            onclick="shareDebtViaSMS('${d.id}')"
+                            title="Send Statement via SMS"
+                            class="px-2.5 py-1.5 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            SMS
+                          </button>
+                          ${d.balance > 0 ? `
+                            <button
+                              onclick="openDebtPaymentModal('${d.id}')"
+                              class="px-2.5 py-1.5 rounded-lg bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-bold cursor-pointer"
+                            >
+                              Pay
+                            </button>
+                          ` : `<span class="px-2 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">Cleared</span>`}
+                        </div>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        ${historyDebtObj ? `
+          <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-200 space-y-4 max-h-[90vh] flex flex-col">
+              <div class="flex items-start justify-between pb-3 border-b border-slate-100">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-brandBlue-600">Automatic Account Ledger</span>
+                  <h3 class="text-lg font-extrabold text-slate-900">${historyDebtObj.customerName}</h3>
+                  <p class="text-xs font-mono text-slate-500">${historyDebtObj.phone || 'No phone number recorded'}</p>
+                </div>
+                <button onclick="closeDebtHistoryModal()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer">✕</button>
+              </div>
+
+              <div class="grid grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-center">
+                <div>
+                  <p class="text-[11px] font-semibold text-slate-500">Total Credit</p>
+                  <p class="text-sm font-extrabold font-mono text-slate-900">KES ${formatKES(historyDebtObj.totalOwed)}</p>
+                </div>
+                <div>
+                  <p class="text-[11px] font-semibold text-slate-500">Total Paid</p>
+                  <p class="text-sm font-extrabold font-mono text-emerald-600">KES ${formatKES(historyDebtObj.amountPaid)}</p>
+                </div>
+                <div>
+                  <p class="text-[11px] font-semibold text-slate-500">Balance Due</p>
+                  <p class="text-sm font-extrabold font-mono text-brandOrange-600">KES ${formatKES(historyDebtObj.balance)}</p>
+                </div>
+              </div>
+
+              <div class="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-slate-100 text-[11px] font-bold uppercase text-slate-600 border-b border-slate-200">
+                      <th class="py-2.5 px-3">Date & Time</th>
+                      <th class="py-2.5 px-3">Activity / Details</th>
+                      <th class="py-2.5 px-3 text-right">Amount</th>
+                      <th class="py-2.5 px-3 text-right">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${(historyDebtObj.ledger && historyDebtObj.ledger.length > 0 ? historyDebtObj.ledger : [{
+                      date: historyDebtObj.date,
+                      time: historyDebtObj.time || '',
+                      type: 'CHARGE',
+                      description: historyDebtObj.itemsSummary,
+                      amount: historyDebtObj.totalOwed,
+                      balanceAfter: historyDebtObj.balance
+                    }]).map(entry => `
+                      <tr class="${entry.type === 'PAYMENT' ? 'bg-emerald-50/40' : ''}">
+                        <td class="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">${entry.date} ${entry.time || ''}</td>
+                        <td class="py-2.5 px-3">
+                          <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold mr-1 ${
+                            entry.type === 'PAYMENT' ? 'bg-emerald-100 text-emerald-800' : 'bg-orange-100 text-brandOrange-700'
+                          }">
+                            ${entry.type === 'PAYMENT' ? 'PAID' : 'CREDIT'}
+                          </span>
+                          <span class="font-medium text-slate-800">${entry.description}</span>
+                        </td>
+                        <td class="py-2.5 px-3 text-right font-mono font-bold whitespace-nowrap ${
+                          entry.type === 'PAYMENT' ? 'text-emerald-600' : 'text-slate-900'
+                        }">
+                          ${entry.type === 'PAYMENT' ? '-' : '+'}KES ${formatKES(entry.amount)}
+                        </td>
+                        <td class="py-2.5 px-3 text-right font-mono font-extrabold text-brandBlue-700 whitespace-nowrap">
+                          KES ${formatKES(entry.balanceAfter)}
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="pt-2 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  onclick="copyDebtStatement('${historyDebtObj.id}')"
+                  class="px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Copy Statement
+                </button>
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    onclick="shareDebtViaSMS('${historyDebtObj.id}')"
+                    class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Send via Message (SMS)
+                  </button>
+                  <button
+                    onclick="shareDebtViaWhatsApp('${historyDebtObj.id}')"
+                    class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+                  >
+                    Share on WhatsApp
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${activeDebtObj ? `
+          <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+              <h3 class="text-lg font-extrabold text-slate-900">Record Debt Payment</h3>
+              <p class="text-xs text-slate-500 mt-0.5">Customer: <strong>${activeDebtObj.customerName}</strong> · Balance: <strong class="text-brandOrange-600">KES ${formatKES(activeDebtObj.balance)}</strong></p>
+              <form onsubmit="recordDebtPayment(event)" class="mt-4 space-y-4">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Amount Paid (KES)</label>
+                  <input id="debt-pay-amount" type="number" step="0.01" max="${activeDebtObj.balance}" value="${activeDebtObj.balance}" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Payment Method</label>
+                  <select id="debt-pay-method" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+                    <option value="M-PESA">M-PESA</option>
+                    <option value="Cash">Cash</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">M-PESA Code / Reference</label>
+                  <input id="debt-pay-ref" type="text" placeholder="Optional transaction code" class="w-full
