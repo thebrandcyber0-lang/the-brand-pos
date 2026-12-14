@@ -62,7 +62,7 @@
       );
     }
 
-    /* Rectangular Scanner Frame + Moving Ray */
+    /* Rectangular Barcode Scanner Frame + Moving Ray */
     .scanner-rect-frame {
       position: relative;
       width: 100%;
@@ -106,6 +106,18 @@
       100% { top: 14px; }
     }
 
+    .thermal-receipt-sheet {
+      width: 80mm;
+      max-width: 100%;
+      margin: 0 auto;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      line-height: 1.38;
+      padding: 4mm 3mm;
+    }
+
     ::-webkit-scrollbar {
       width: 6px;
       height: 6px;
@@ -139,22 +151,35 @@
         top: 0;
         width: 100%;
         margin: 0 !important;
-        padding: 12mm !important;
+        padding: 0 !important;
         box-shadow: none !important;
         border: none !important;
         background: #ffffff !important;
         z-index: 99999;
       }
+      body.print-thermal #printable-area {
+        width: 80mm !important;
+        padding: 2mm !important;
+      }
+      body.print-a4 #printable-area {
+        width: 100% !important;
+        padding: 12mm !important;
+      }
       .no-print {
         display: none !important;
       }
-      @page {
+      body.print-thermal @page {
+        size: 80mm auto;
+        margin: 0;
+      }
+      body.print-a4 @page {
         size: A4 portrait;
         margin: 0;
       }
     }
   </style>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 </head>
 <body class="antialiased selection:bg-brandOrange-500 selection:text-white">
@@ -179,6 +204,8 @@
     const STORAGE_KEYS = {
       PASS_HASH: 'tbc_pos_pass_hash_v1',
       AUTH_USER: 'tbc_pos_auth_user_v1',
+      AUTH_SESSION: 'tbc_pos_auth_session_v1',
+      ACTIVE_TAB: 'tbc_pos_active_tab_v1',
       INVENTORY: 'tbc_pos_inventory_prod_v1',
       SALES: 'tbc_pos_sales_prod_v1',
       DEBTS: 'tbc_pos_debts_prod_v1',
@@ -210,7 +237,10 @@
       username: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
-      resetCodeSent: '',
+      resetCodeDigest: '',
+      resetCodeExpiresAt: 0,
+      resetEmailStatus: '',
+      sendingResetEmail: false,
       resetError: '',
       loginError: '',
       activeTab: 'checkout',
@@ -228,7 +258,7 @@
       // Inventory Privacy Toggle (Hidden by default)
       showProjectedRevenue: false,
 
-      // Checkout & Scanner State
+      // Checkout & Barcode Scanner State
       checkoutSearch: '',
       checkoutCategory: 'All',
       scannerOpen: false,
@@ -254,6 +284,10 @@
       activeDebtModal: null,
       activeDebtHistoryModal: null,
       newDebtModalOpen: false,
+      waImageModal: null, // { debtId, mode: 'statement' | 'acknowledgement', paymentInfo }
+      waImagePreviewUrl: '',
+      waImageGenerating: false,
+      lastPaymentAck: null, // { debtId, amountPaid, balanceAfter, method, ref, isPartial, date, time }
 
       // Sales History & Filters State
       salesSearch: '',
@@ -347,7 +381,7 @@
         if (data && data.ok) {
           if (Array.isArray(data.inventory)) state.inventory = data.inventory;
           if (Array.isArray(data.sales)) state.sales = data.sales;
-          if (Array.isArray(data.debts)) state.debts = data.debts;
+          if (Array.isArray(data.debts)) state.debts = normalizeDebts(data.debts);
           if (typeof data.receiptFooter === 'string' && data.receiptFooter.trim() !== '') {
             state.receiptFooter = data.receiptFooter;
           }
@@ -401,6 +435,36 @@
       });
     }
 
+    function normalizeDebts(debtsList) {
+      if (!Array.isArray(debtsList)) return [];
+      return debtsList.map(d => {
+        const items = Array.isArray(d.items) && d.items.length > 0
+          ? d.items.map(it => ({
+              name: it.name || 'Item',
+              qty: Number(it.qty) || 1,
+              price: Number(it.price) || 0,
+              total: Number(it.total) || ((Number(it.qty) || 1) * (Number(it.price) || 0))
+            }))
+          : [{
+              name: d.itemsSummary || 'Credit Item',
+              qty: 1,
+              price: Number(d.totalOwed) || 0,
+              total: Number(d.totalOwed) || 0
+            }];
+
+        const itemsSummary = d.itemsSummary || items.map(i => `${i.qty}x ${i.name} @ KES ${formatKES(i.price)}`).join(', ');
+        return {
+          ...d,
+          items,
+          itemsSummary,
+          totalOwed: Number(d.totalOwed) || 0,
+          amountPaid: Number(d.amountPaid) || 0,
+          balance: Number(d.balance) || 0,
+          ledger: Array.isArray(d.ledger) ? d.ledger : []
+        };
+      });
+    }
+
     let toastTimeout = null;
     function showToast(message, type = 'success') {
       state.toast = { message, type };
@@ -409,7 +473,7 @@
       toastTimeout = setTimeout(() => {
         state.toast = null;
         render();
-      }, 3200);
+      }, 3400);
     }
 
     function updateLiveClocks() {
@@ -420,7 +484,7 @@
     }
 
     // =========================================================================
-    // 4. INITIALIZATION, AUTH & PERSISTENCE
+    // 4. INITIALIZATION, SESSION PERSISTENCE & EMAIL RESET
     // =========================================================================
     async function initApp() {
       try {
@@ -435,6 +499,17 @@
           state.username = savedUser;
         }
 
+        const savedSession = localStorage.getItem(STORAGE_KEYS.AUTH_SESSION);
+        if (savedSession === 'true') {
+          state.isAuthenticated = true;
+          state.username = savedUser || 'Admin';
+        }
+
+        const savedTab = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+        if (savedTab) {
+          state.activeTab = savedTab;
+        }
+
         const savedInv = localStorage.getItem(STORAGE_KEYS.INVENTORY);
         state.inventory = savedInv ? JSON.parse(savedInv) : [];
 
@@ -442,7 +517,7 @@
         state.sales = savedSales ? JSON.parse(savedSales) : [];
 
         const savedDebts = localStorage.getItem(STORAGE_KEYS.DEBTS);
-        state.debts = savedDebts ? JSON.parse(savedDebts) : [];
+        state.debts = savedDebts ? normalizeDebts(JSON.parse(savedDebts)) : [];
 
         const savedFooter = localStorage.getItem(STORAGE_KEYS.FOOTER);
         if (savedFooter) state.receiptFooter = savedFooter;
@@ -479,6 +554,8 @@
         if (state.username) {
           localStorage.setItem(STORAGE_KEYS.AUTH_USER, state.username);
         }
+        localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, state.isAuthenticated ? 'true' : 'false');
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, state.activeTab || 'checkout');
       } catch (err) {
         console.error('Failed to save data:', err);
         showToast('Storage warning: could not save some data locally.', 'error');
@@ -487,6 +564,13 @@
       if (shouldPush && typeof pushSyncToCloud === 'function') {
         pushSyncToCloud(true);
       }
+    }
+
+    function setActiveTab(tabId) {
+      state.activeTab = tabId;
+      state.mobileNavOpen = false;
+      localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, tabId);
+      render();
     }
 
     async function handleLogin(e) {
@@ -517,11 +601,49 @@
       }
     }
 
-    function openForgotPasswordModal() {
+    async function sendPasswordResetEmail(code) {
+      const targetEmail = BUSINESS_INFO.email;
+      try {
+        const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: JSON.stringify({
+            _subject: `${BUSINESS_INFO.shortName} POS - Password Reset Code`,
+            _template: 'box',
+            system: `${BUSINESS_INFO.name} POS`,
+            reset_verification_code: code,
+            valid_for: '15 minutes',
+            requested_at: getNowFormatted().full
+          })
+        });
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => ({}));
+        return data.success !== false;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function openForgotPasswordModal() {
       const code = String(Math.floor(100000 + Math.random() * 900000));
-      state.resetCodeSent = code;
+      state.resetCodeDigest = await hashPassword(code);
+      state.resetCodeExpiresAt = Date.now() + 15 * 60 * 1000;
       state.resetError = '';
+      state.sendingResetEmail = true;
+      state.resetEmailStatus = `Sending verification code to ${BUSINESS_INFO.email}...`;
       state.forgotPasswordModalOpen = true;
+      render();
+
+      const delivered = await sendPasswordResetEmail(code);
+      state.sendingResetEmail = false;
+      if (delivered) {
+        state.resetEmailStatus = `Reset code sent to ${BUSINESS_INFO.email}. Check your inbox (or Spam/Junk folder on first setup).`;
+      } else {
+        state.resetEmailStatus = `Reset request dispatched for ${BUSINESS_INFO.email}. If this is your first time using FormSubmit on this domain, check ${BUSINESS_INFO.email} to activate delivery.`;
+      }
       render();
     }
 
@@ -531,8 +653,15 @@
       const newPass = document.getElementById('reset-new-pass').value;
       const confirmPass = document.getElementById('reset-confirm-pass').value;
 
-      if (enteredCode !== state.resetCodeSent) {
-        state.resetError = 'Invalid verification code.';
+      if (!state.resetCodeDigest || Date.now() > state.resetCodeExpiresAt) {
+        state.resetError = 'Reset code expired. Click "Resend Code to Email" to get a fresh code.';
+        render();
+        return;
+      }
+
+      const enteredDigest = await hashPassword(enteredCode);
+      if (enteredDigest !== state.resetCodeDigest) {
+        state.resetError = 'Invalid verification code. Check your email inbox and try again.';
         render();
         return;
       }
@@ -550,7 +679,9 @@
       const newHash = await hashPassword(newPass);
       localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
       state.forgotPasswordModalOpen = false;
-      state.resetCodeSent = '';
+      state.resetCodeDigest = '';
+      state.resetCodeExpiresAt = 0;
+      state.resetEmailStatus = '';
       state.resetError = '';
       state.loginError = '';
       render();
@@ -562,13 +693,14 @@
       state.isAuthenticated = false;
       state.showLoginPassword = false;
       state.loginError = '';
+      localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'false');
       render();
     }
 
     // =========================================================================
-    // 5. PRINTING & DIRECT PDF EXPORT HELPERS (WITH ITEM VALIDATION)
+    // 5. THERMAL RECEIPT & DOCUMENT PRINTING / PDF EXPORT
     // =========================================================================
-    function printElement(elementId, docTitle = '') {
+    function printElement(elementId, docTitle = '', mode = 'a4') {
       const source = document.getElementById(elementId);
       if (!source) {
         showToast('Nothing found to print.', 'error');
@@ -582,6 +714,9 @@
         document.body.appendChild(tempContainer);
       }
 
+      document.body.classList.remove('print-thermal', 'print-a4');
+      document.body.classList.add(mode === 'thermal' ? 'print-thermal' : 'print-a4');
+
       tempContainer.innerHTML = source.innerHTML;
       const prevTitle = document.title;
       if (docTitle) document.title = docTitle;
@@ -592,6 +727,7 @@
         if (tempContainer && tempContainer.parentNode) {
           tempContainer.parentNode.removeChild(tempContainer);
         }
+        document.body.classList.remove('print-thermal', 'print-a4');
         document.title = prevTitle;
       }, 600);
     }
@@ -605,7 +741,7 @@
 
       if (typeof html2pdf === 'undefined') {
         showToast('PDF library unavailable offline — opening Print/Save PDF dialog instead.', 'error');
-        printElement(elementId, fileName);
+        printElement(elementId, fileName, 'a4');
         return;
       }
 
@@ -622,7 +758,7 @@
         showToast(`Downloaded ${fileName}.pdf!`);
       }).catch(() => {
         showToast('Could not generate PDF automatically. Opening Print dialog.', 'error');
-        printElement(elementId, fileName);
+        printElement(elementId, fileName, 'a4');
       });
     }
 
@@ -633,63 +769,80 @@
       }
       const baseName = `${state.docNumber}_${state.docType.replace(/\s+/g, '_')}`;
       if (mode === 'print') {
-        printElement('a4-document-preview', baseName);
+        printElement('a4-document-preview', baseName, 'a4');
       } else {
         downloadElementAsPDF('a4-document-preview', baseName);
       }
     }
 
     // =========================================================================
-    // 6. RECTANGULAR BARCODE / QR SCANNER & CHECKOUT CART LOGIC
+    // 6. RECTANGULAR BARCODE SCANNER & CHECKOUT CART LOGIC
     // =========================================================================
-    let html5QrInstance = null;
+    let html5BarcodeInstance = null;
 
     function openBarcodeScanner(target = 'checkout') {
       state.scannerTarget = target;
       state.scannerOpen = true;
-      state.scannerStatus = 'Starting camera...';
+      state.scannerStatus = 'Starting barcode camera...';
       render();
 
       setTimeout(() => {
         if (typeof Html5Qrcode === 'undefined') {
-          state.scannerStatus = 'Camera scanner unavailable. Scan with USB scanner or enter code below.';
+          state.scannerStatus = 'Camera scanner unavailable. Scan with handheld barcode scanner or type code below.';
           const statusEl = document.getElementById('scanner-status-text');
           if (statusEl) statusEl.textContent = state.scannerStatus;
           return;
         }
 
+        const barcodeFormats = typeof Html5QrcodeSupportedFormats !== 'undefined'
+          ? [
+              Html5QrcodeSupportedFormats.CODE_128,
+              Html5QrcodeSupportedFormats.CODE_39,
+              Html5QrcodeSupportedFormats.CODE_93,
+              Html5QrcodeSupportedFormats.CODABAR,
+              Html5QrcodeSupportedFormats.EAN_13,
+              Html5QrcodeSupportedFormats.EAN_8,
+              Html5QrcodeSupportedFormats.UPC_A,
+              Html5QrcodeSupportedFormats.UPC_E,
+              Html5QrcodeSupportedFormats.ITF
+            ]
+          : undefined;
+
         try {
-          html5QrInstance = new Html5Qrcode('qr-reader');
-          html5QrInstance.start(
+          html5BarcodeInstance = new Html5Qrcode(
+            'barcode-reader',
+            barcodeFormats ? { formatsToSupport: barcodeFormats, verbose: false } : false
+          );
+          html5BarcodeInstance.start(
             { facingMode: 'environment' },
-            { fps: 10, qrbox: { width: 280, height: 110 } },
+            { fps: 12, qrbox: { width: 300, height: 115 } },
             (decodedText) => {
               closeBarcodeScanner();
               handleScannedCode(decodedText);
             },
             () => {}
           ).then(() => {
-            state.scannerStatus = 'Align barcode or QR code inside the rectangular frame.';
+            state.scannerStatus = 'Align product barcode inside the rectangular frame.';
             const statusEl = document.getElementById('scanner-status-text');
             if (statusEl) statusEl.textContent = state.scannerStatus;
           }).catch(() => {
-            state.scannerStatus = 'Camera unavailable. Use USB scanner or enter code below.';
+            state.scannerStatus = 'Camera unavailable. Use USB barcode scanner or enter barcode below.';
             const statusEl = document.getElementById('scanner-status-text');
             if (statusEl) statusEl.textContent = state.scannerStatus;
           });
         } catch (err) {
-          state.scannerStatus = 'Unable to start camera. Use USB scanner or enter code below.';
+          state.scannerStatus = 'Unable to start camera. Use USB barcode scanner or enter barcode below.';
         }
       }, 120);
     }
 
     function closeBarcodeScanner() {
-      if (html5QrInstance) {
-        html5QrInstance.stop().then(() => {
-          try { html5QrInstance.clear(); } catch (e) {}
-          html5QrInstance = null;
+      if (html5BarcodeInstance) {
+        html5BarcodeInstance.stop().then(() => {
+          try { html5BarcodeInstance.clear(); } catch (e) {}
+          html5BarcodeInstance = null;
         }).catch(() => {
-          html5QrInstance = null;
+          html5BarcodeInstance = null;
         });
       }
       state.scannerOpen = false;
@@ -707,7 +860,7 @@
             skuInput.value = cleaned.toUpperCase();
             skuInput.focus();
           }
-          showToast(`Scanned SKU/Barcode: ${cleaned.toUpperCase()}`);
+          showToast(`Scanned barcode: ${cleaned.toUpperCase()}`);
         }, 60);
         return;
       }
@@ -723,11 +876,11 @@
         addItemToCartById(matched.id, 1);
         state.checkoutSearch = '';
         render();
-        showToast(`Scanned & added: ${matched.name}`);
+        showToast(`Barcode scanned & added: ${matched.name}`);
       } else {
         state.checkoutSearch = cleaned;
         render();
-        showToast(`No exact match for "${cleaned}". Filtered search.`, 'error');
+        showToast(`No exact barcode match for "${cleaned}". Filtered search.`, 'error');
       }
     }
 
@@ -839,7 +992,16 @@
 
       const now = getNowFormatted();
       const receiptNo = 'S' + Date.now() + Math.floor(1000 + Math.random() * 9000);
-      const itemsSummary = state.cart.map(i => `${i.qty}x ${i.name}`).join(', ');
+      const structuredItems = state.cart.map(c => ({
+        id: c.id,
+        name: c.name,
+        qty: c.qty,
+        price: c.sellPrice,
+        total: c.sellPrice * c.qty
+      }));
+      const itemsSummary = structuredItems
+        .map(i => `${i.qty}x ${i.name} @ KES ${formatKES(i.price)} (= KES ${formatKES(i.total)})`)
+        .join(', ');
 
       const saleRecord = {
         id: 'sale_' + Date.now(),
@@ -848,13 +1010,7 @@
         time: now.time,
         isoDate: now.isoDate,
         cashier: state.username,
-        items: state.cart.map(c => ({
-          id: c.id,
-          name: c.name,
-          qty: c.qty,
-          price: c.sellPrice,
-          total: c.sellPrice * c.qty
-        })),
+        items: structuredItems,
         totalItemsCount,
         totalAmount: subtotal,
         totalProfit,
@@ -874,10 +1030,13 @@
         );
 
         if (existingDebt) {
+          existingDebt.items = [...(existingDebt.items || []), ...structuredItems];
           existingDebt.totalOwed += subtotal;
           existingDebt.balance += subtotal;
           existingDebt.status = 'Pending';
-          existingDebt.itemsSummary = `${existingDebt.itemsSummary}; ${itemsSummary}`;
+          existingDebt.itemsSummary = existingDebt.itemsSummary
+            ? `${existingDebt.itemsSummary}; ${itemsSummary}`
+            : itemsSummary;
           if (resolvedPhone && !existingDebt.phone) existingDebt.phone = resolvedPhone;
           if (!existingDebt.ledger) existingDebt.ledger = [];
           existingDebt.ledger.push({
@@ -886,6 +1045,7 @@
             time: now.time,
             type: 'CHARGE',
             description: itemsSummary,
+            items: structuredItems,
             amount: subtotal,
             balanceAfter: existingDebt.balance,
             ref: receiptNo
@@ -898,6 +1058,7 @@
             time: now.time,
             customerName: resolvedName,
             phone: resolvedPhone,
+            items: structuredItems,
             itemsSummary,
             totalOwed: subtotal,
             amountPaid: 0,
@@ -910,6 +1071,7 @@
                 time: now.time,
                 type: 'CHARGE',
                 description: itemsSummary,
+                items: structuredItems,
                 amount: subtotal,
                 balanceAfter: subtotal,
                 ref: receiptNo
@@ -933,7 +1095,7 @@
     }
 
     // =========================================================================
-    // 7. INVENTORY MANAGEMENT LOGIC (WITH IMAGE UPLOAD & SCANNER)
+    // 7. INVENTORY MANAGEMENT LOGIC (WITH IMAGE UPLOAD & BARCODE SCANNER)
     // =========================================================================
     function openInventoryModal(item = null) {
       state.editingItem = item;
@@ -1036,7 +1198,7 @@
       } else {
         const newItem = {
           id: 'item_' + Date.now(),
-          sku: sku || 'ITEM-' + Math.floor(100 + Math.random() * 900),
+          sku: sku || 'BAR-' + Math.floor(100000 + Math.random() * 900000),
           name,
           category,
           unit,
@@ -1080,7 +1242,7 @@
     }
 
     // =========================================================================
-    // 8. DEBT MANAGEMENT & WHATSAPP / SMS STATEMENT SHARING
+    // 8. DEBT MANAGEMENT, ITEMS/QTY/PRICE, PARTIAL PAYMENT & WHATSAPP IMAGE
     // =========================================================================
     function formatKenyanPhoneForWhatsApp(rawPhone) {
       if (!rawPhone) return '';
@@ -1093,42 +1255,69 @@
       return digits;
     }
 
-    function buildDebtStatementText(debt) {
-      const ledger = debt.ledger && debt.ledger.length > 0
-        ? debt.ledger
-        : [{
-            date: debt.date,
-            time: debt.time || '',
-            type: 'CHARGE',
-            description: debt.itemsSummary,
-            amount: debt.totalOwed,
-            balanceAfter: debt.balance
-          }];
+    function getDebtLineItems(debt) {
+      if (Array.isArray(debt.items) && debt.items.length > 0) {
+        return debt.items;
+      }
+      return [{
+        name: debt.itemsSummary || 'Credit Item',
+        qty: 1,
+        price: Number(debt.totalOwed) || 0,
+        total: Number(debt.totalOwed) || 0
+      }];
+    }
 
+    function buildPaymentAcknowledgementText(debt, ack) {
+      const isPartial = ack.balanceAfter > 0;
       const lines = [
         `*${BUSINESS_INFO.name.toUpperCase()}*`,
         `${BUSINESS_INFO.location} | Tel: ${BUSINESS_INFO.tel}`,
         `--------------------------------`,
-        `*CUSTOMER ACCOUNT STATEMENT*`,
+        `*${isPartial ? 'PARTIAL PAYMENT ACKNOWLEDGEMENT' : 'PAYMENT ACKNOWLEDGEMENT (CLEARED)'}*`,
         `Customer: *${debt.customerName}*`,
         debt.phone ? `Phone: ${debt.phone}` : null,
+        `Date: ${ack.date} ${ack.time}`,
+        `Payment Method: ${ack.method}${ack.ref ? ` (${ack.ref})` : ''}`,
+        `--------------------------------`,
+        `Amount Paid Now: *KES ${formatKES(ack.amountPaid)}*`,
+        `Total Paid to Date: KES ${formatKES(debt.amountPaid)}`,
+        isPartial
+          ? `*REMAINING BALANCE (PARTIAL PAID): KES ${formatKES(ack.balanceAfter)}*`
+          : `*BALANCE: KES 0.00 (PAID IN FULL)*`,
+        `Paybill: ${BUSINESS_INFO.paybill} | Acc: ${BUSINESS_INFO.accountNumber}`,
+        `--------------------------------`,
+        `Thank you for your payment.`
+      ].filter(Boolean);
+      return lines.join('\n');
+    }
+
+    function buildDebtStatementText(debt) {
+      const items = getDebtLineItems(debt);
+      const isPartial = debt.balance > 0 && debt.amountPaid > 0;
+      const lines = [
+        `*${BUSINESS_INFO.name.toUpperCase()}*`,
+        `${BUSINESS_INFO.location} | Tel: ${BUSINESS_INFO.tel}`,
+        `--------------------------------`,
+        `*CUSTOMER DEBT STATEMENT*`,
+        `Customer: *${debt.customerName}*`,
+        debt.phone ? `Phone: ${debt.phone}` : null,
+        `Status: *${debt.balance <= 0 ? 'PAID IN FULL' : isPartial ? 'PARTIAL PAID' : 'PENDING'}*`,
         `Generated: ${getNowFormatted().full}`,
         `--------------------------------`,
-        `*TRANSACTION HISTORY:*`
+        `*ITEMS (QTY x ITEM @ PRICE):*`
       ].filter(Boolean);
 
-      ledger.forEach((entry, index) => {
-        const sign = entry.type === 'PAYMENT' ? '-' : '+';
-        const label = entry.type === 'PAYMENT' ? 'PAID' : 'CREDIT';
-        lines.push(
-          `${index + 1}. [${entry.date}${entry.time ? ' ' + entry.time : ''}] ${label}: ${entry.description} (${sign}KES ${formatKES(entry.amount)}) -> Bal: KES ${formatKES(entry.balanceAfter)}`
-        );
+      items.forEach((it, idx) => {
+        const qty = Number(it.qty) || 1;
+        const price = Number(it.price) || 0;
+        const total = Number(it.total) || (qty * price);
+        lines.push(`${idx + 1}. ${qty}x ${it.name} @ KES ${formatKES(price)} = KES ${formatKES(total)}`);
       });
 
       lines.push(`--------------------------------`);
-      lines.push(`Total Credit Taken: KES ${formatKES(debt.totalOwed)}`);
-      lines.push(`Total Amount Paid: KES ${formatKES(debt.amountPaid)}`);
-      lines.push(`*OUTSTANDING BALANCE: KES ${formatKES(debt.balance)}*`);
+      lines.push(`Total Credit: KES ${formatKES(debt.totalOwed)}`);
+      lines.push(`Amount Paid: KES ${formatKES(debt.amountPaid)}`);
+      lines.push(`*BALANCE DUE: KES ${formatKES(debt.balance)}*`);
       lines.push(`Paybill: ${BUSINESS_INFO.paybill} | Acc: ${BUSINESS_INFO.accountNumber}`);
       lines.push(`--------------------------------`);
       lines.push(`Thank you for your business.`);
@@ -1136,20 +1325,109 @@
       return lines.join('\n');
     }
 
-    function shareDebtViaWhatsApp(debtId) {
+    async function openWhatsAppImageModal(debtId, mode = 'statement', paymentInfo = null) {
       const debt = state.debts.find(d => d.id === debtId);
       if (!debt) return;
 
+      state.waImageModal = { debtId, mode, paymentInfo };
+      state.waImagePreviewUrl = '';
+      state.waImageGenerating = true;
+      render();
+
+      setTimeout(async () => {
+        const cardEl = document.getElementById('wa-visual-card');
+        if (!cardEl || typeof html2canvas === 'undefined') {
+          state.waImageGenerating = false;
+          render();
+          showToast('Image generator unavailable offline.', 'error');
+          return;
+        }
+
+        try {
+          const canvas = await html2canvas(cardEl, {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: '#ffffff'
+          });
+          state.waImagePreviewUrl = canvas.toDataURL('image/png');
+        } catch (_) {
+          showToast('Could not render statement image.', 'error');
+        } finally {
+          state.waImageGenerating = false;
+          render();
+        }
+      }, 120);
+    }
+
+    function downloadWhatsAppImageFile() {
+      if (!state.waImagePreviewUrl || !state.waImageModal) return;
+      const debt = state.debts.find(d => d.id === state.waImageModal.debtId);
+      const safeName = (debt ? debt.customerName : 'Client').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const prefix = state.waImageModal.mode === 'acknowledgement' ? 'Payment_Ack' : 'Debt_Statement';
+      const link = document.createElement('a');
+      link.href = state.waImagePreviewUrl;
+      link.download = `${prefix}_${safeName}_${getNowFormatted().isoDate}.png`;
+      link.click();
+      showToast('PNG image downloaded! Attach it in WhatsApp to send.');
+    }
+
+    async function shareImageToWhatsApp() {
+      if (!state.waImagePreviewUrl || !state.waImageModal) return;
+      const debt = state.debts.find(d => d.id === state.waImageModal.debtId);
+      if (!debt) return;
+
+      const safeName = debt.customerName.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const prefix = state.waImageModal.mode === 'acknowledgement' ? 'Payment_Ack' : 'Debt_Statement';
+      const fileName = `${prefix}_${safeName}_${getNowFormatted().isoDate}.png`;
+      const caption = state.waImageModal.mode === 'acknowledgement' && state.waImageModal.paymentInfo
+        ? buildPaymentAcknowledgementText(debt, state.waImageModal.paymentInfo).replace(/\*/g, '')
+        : buildDebtStatementText(debt).replace(/\*/g, '');
+
+      try {
+        const res = await fetch(state.waImagePreviewUrl);
+        const blob = await res.blob();
+        const file = new File([blob], fileName, { type: 'image/png' });
+
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: `${BUSINESS_INFO.name} - ${debt.customerName}`,
+            text: caption
+          });
+          showToast('Shared image via device share menu.');
+          return;
+        }
+      } catch (_) {}
+
+      downloadWhatsAppImageFile();
       const waPhone = formatKenyanPhoneForWhatsApp(debt.phone);
-      const message = buildDebtStatementText(debt);
-      const encodedMsg = encodeURIComponent(message);
-
-      const url = waPhone
-        ? `https://wa.me/${waPhone}?text=${encodedMsg}`
-        : `https://wa.me/?text=${encodedMsg}`;
-
+      const shortCaption = encodeURIComponent(
+        state.waImageModal.mode === 'acknowledgement' && state.waImageModal.paymentInfo
+          ? `Hello ${debt.customerName}, here is your payment acknowledgement of KES ${formatKES(state.waImageModal.paymentInfo.amountPaid)} from ${BUSINESS_INFO.name}. Remaining balance: KES ${formatKES(state.waImageModal.paymentInfo.balanceAfter)}. (Image saved to device)`
+          : `Hello ${debt.customerName}, your statement image from ${BUSINESS_INFO.name} has been saved. Current balance: KES ${formatKES(debt.balance)}.`
+      );
+      const url = waPhone ? `https://wa.me/${waPhone}?text=${shortCaption}` : `https://wa.me/?text=${shortCaption}`;
       window.open(url, '_blank', 'noopener,noreferrer');
-      showToast(`Opening WhatsApp statement for ${debt.customerName}...`);
+    }
+
+    function sendPaymentAcknowledgementWhatsApp(debtId, ack) {
+      const debt = state.debts.find(d => d.id === debtId);
+      if (!debt || !ack) return;
+      const waPhone = formatKenyanPhoneForWhatsApp(debt.phone);
+      const msg = encodeURIComponent(buildPaymentAcknowledgementText(debt, ack));
+      const url = waPhone ? `https://wa.me/${waPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+      showToast(`Opening WhatsApp acknowledgement for ${debt.customerName}...`);
+    }
+
+    function sendPaymentAcknowledgementSMS(debtId, ack) {
+      const debt = state.debts.find(d => d.id === debtId);
+      if (!debt || !ack) return;
+      const cleanPhone = (debt.phone || '').replace(/\s+/g, '');
+      const plainMsg = encodeURIComponent(buildPaymentAcknowledgementText(debt, ack).replace(/\*/g, ''));
+      const smsUrl = cleanPhone ? `sms:${cleanPhone}?body=${plainMsg}` : `sms:?body=${plainMsg}`;
+      window.location.href = smsUrl;
+      showToast(`Opening SMS acknowledgement for ${debt.customerName}...`);
     }
 
     function shareDebtViaSMS(debtId) {
@@ -1165,7 +1443,7 @@
         : `sms:?body=${encodedMsg}`;
 
       window.location.href = smsUrl;
-      showToast(`Opening SMS message for ${debt.customerName}...`);
+      showToast(`Opening SMS statement for ${debt.customerName}...`);
     }
 
     function copyDebtStatement(debtId) {
@@ -1179,7 +1457,7 @@
       tempArea.select();
       document.execCommand('copy');
       document.body.removeChild(tempArea);
-      showToast('Debt history statement copied to clipboard!');
+      showToast('Debt statement copied to clipboard!');
     }
 
     function openDebtHistoryModal(debtId) {
@@ -1217,11 +1495,10 @@
       }
 
       const applied = Math.min(amount, debt.balance);
-      debt.amountPaid += applied;
-      debt.balance = Math.max(0, debt.balance - applied);
-      if (debt.balance === 0) {
-        debt.status = 'Cleared';
-      }
+      debt.amountPaid = Number(debt.amountPaid || 0) + applied;
+      debt.balance = Math.max(0, Number(debt.balance || 0) - applied);
+      const isPartial = debt.balance > 0;
+      debt.status = isPartial ? 'Partial Paid' : 'Cleared';
 
       const now = getNowFormatted();
       if (!debt.ledger) debt.ledger = [];
@@ -1230,7 +1507,7 @@
         date: now.date,
         time: now.time,
         type: 'PAYMENT',
-        description: `Repayment via ${method}${ref ? ' (' + ref + ')' : ''}`,
+        description: `${isPartial ? 'Partial ' : 'Full '}Repayment via ${method}${ref ? ' (' + ref + ')' : ''}`,
         amount: applied,
         balanceAfter: debt.balance,
         ref: ref || method
@@ -1243,7 +1520,7 @@
         time: now.time,
         isoDate: now.isoDate,
         cashier: state.username,
-        items: [{ id: 'debt_repay', name: `Debt Repayment (${debt.customerName})`, qty: 1, price: applied, total: applied }],
+        items: [{ id: 'debt_repay', name: `Debt ${isPartial ? 'Partial ' : ''}Repayment (${debt.customerName})`, qty: 1, price: applied, total: applied }],
         totalItemsCount: 1,
         totalAmount: applied,
         totalProfit: 0,
@@ -1253,22 +1530,44 @@
         customerName: debt.customerName
       });
 
+      const ackObj = {
+        debtId: debt.id,
+        amountPaid: applied,
+        balanceAfter: debt.balance,
+        method,
+        ref,
+        isPartial,
+        date: now.date,
+        time: now.time
+      };
+      state.lastPaymentAck = ackObj;
+
       saveData();
       closeDebtPaymentModal();
-      showToast(`Recorded KES ${formatKES(applied)} payment from ${debt.customerName}.`);
+      render();
+      showToast(
+        isPartial
+          ? `Partial payment of KES ${formatKES(applied)} recorded. Balance: KES ${formatKES(debt.balance)}.`
+          : `Full payment of KES ${formatKES(applied)} recorded. Account cleared!`
+      );
     }
 
     function createManualDebt(e) {
       e.preventDefault();
       const name = document.getElementById('new-debt-name').value.trim();
       const phone = document.getElementById('new-debt-phone').value.trim();
-      const itemsSummary = document.getElementById('new-debt-items').value.trim();
-      const amount = parseFloat(document.getElementById('new-debt-amount').value);
+      const itemName = document.getElementById('new-debt-item-name').value.trim();
+      const itemQty = Math.max(1, parseInt(document.getElementById('new-debt-item-qty').value, 10) || 1);
+      const itemPrice = parseFloat(document.getElementById('new-debt-item-price').value);
 
-      if (!name || !itemsSummary || isNaN(amount) || amount <= 0) {
-        showToast('Please fill in all required debt details.', 'error');
+      if (!name || !itemName || isNaN(itemPrice) || itemPrice <= 0) {
+        showToast('Please enter customer name, item, quantity, and price.', 'error');
         return;
       }
+
+      const totalAmount = itemQty * itemPrice;
+      const lineItem = { name: itemName, qty: itemQty, price: itemPrice, total: totalAmount };
+      const itemsSummary = `${itemQty}x ${itemName} @ KES ${formatKES(itemPrice)} (= KES ${formatKES(totalAmount)})`;
 
       const now = getNowFormatted();
       const refCode = 'M' + Date.now().toString().slice(-8);
@@ -1279,10 +1578,13 @@
       );
 
       if (existingDebt) {
-        existingDebt.totalOwed += amount;
-        existingDebt.balance += amount;
-        existingDebt.status = 'Pending';
-        existingDebt.itemsSummary = `${existingDebt.itemsSummary}; ${itemsSummary}`;
+        existingDebt.items = [...(existingDebt.items || []), lineItem];
+        existingDebt.totalOwed += totalAmount;
+        existingDebt.balance += totalAmount;
+        existingDebt.status = existingDebt.amountPaid > 0 ? 'Partial Paid' : 'Pending';
+        existingDebt.itemsSummary = existingDebt.itemsSummary
+          ? `${existingDebt.itemsSummary}; ${itemsSummary}`
+          : itemsSummary;
         if (phone && !existingDebt.phone) existingDebt.phone = phone;
         if (!existingDebt.ledger) existingDebt.ledger = [];
         existingDebt.ledger.push({
@@ -1291,7 +1593,8 @@
           time: now.time,
           type: 'CHARGE',
           description: itemsSummary,
-          amount,
+          items: [lineItem],
+          amount: totalAmount,
           balanceAfter: existingDebt.balance,
           ref: refCode
         });
@@ -1303,10 +1606,11 @@
           time: now.time,
           customerName: name,
           phone,
+          items: [lineItem],
           itemsSummary,
-          totalOwed: amount,
+          totalOwed: totalAmount,
           amountPaid: 0,
-          balance: amount,
+          balance: totalAmount,
           status: 'Pending',
           ledger: [
             {
@@ -1315,8 +1619,9 @@
               time: now.time,
               type: 'CHARGE',
               description: itemsSummary,
-              amount,
-              balanceAfter: amount,
+              items: [lineItem],
+              amount: totalAmount,
+              balanceAfter: totalAmount,
               ref: refCode
             }
           ]
@@ -1326,7 +1631,7 @@
       saveData();
       state.newDebtModalOpen = false;
       render();
-      showToast(`Debt logged for ${name}.`);
+      showToast(`Debt logged for ${name} (${itemQty}x ${itemName}).`);
     }
 
     // =========================================================================
@@ -1519,21 +1824,28 @@
           <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 space-y-4">
             <div class="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 class="text-lg font-extrabold text-slate-900">Reset Password</h3>
-                <p class="text-xs text-slate-500 mt-0.5">Target email: <strong class="text-brandBlue-700">${BUSINESS_INFO.email}</strong></p>
+                <h3 class="text-lg font-extrabold text-slate-900">Email Password Reset</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Sent to inbox: <strong class="text-brandBlue-700">${BUSINESS_INFO.email}</strong></p>
               </div>
               <button onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
 
-            <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700 space-y-1">
-              <p>Verification code generated for <strong>${BUSINESS_INFO.email}</strong>: <span class="font-mono font-extrabold text-brandBlue-700">${state.resetCodeSent}</span></p>
-              <p class="text-[11px] text-slate-500">Note: Static GitHub Pages cannot send emails directly without a backend mail service/API hook.</p>
+            <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700 space-y-2">
+              <p class="font-semibold text-brandBlue-900">${state.resetEmailStatus}</p>
+              <button
+                type="button"
+                onclick="openForgotPasswordModal()"
+                ${state.sendingResetEmail ? 'disabled' : ''}
+                class="text-[11px] font-extrabold text-brandBlue-700 hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                ${state.sendingResetEmail ? 'Sending email...' : 'Resend Code to Email Inbox'}
+              </button>
             </div>
 
             <form onsubmit="handleResetPasswordConfirm(event)" class="space-y-3">
               <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">Verification Code</label>
-                <input id="reset-code-input" type="text" required placeholder="Enter 6-digit code" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+                <label class="block text-xs font-bold text-slate-700 mb-1">Verification Code from Email Inbox</label>
+                <input id="reset-code-input" type="text" required placeholder="Enter 6-digit code sent to email" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">New Password</label>
@@ -1583,16 +1895,7 @@
               </div>
 
               <div>
-                <div class="flex items-center justify-between mb-1.5">
-                  <label class="block text-sm font-semibold text-slate-700">Password</label>
-                  <button
-                    type="button"
-                    onclick="openForgotPasswordModal()"
-                    class="text-xs font-bold text-brandBlue-600 hover:text-brandBlue-800 hover:underline cursor-pointer"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">Password</label>
                 <div class="relative">
                   <input
                     id="login-password"
@@ -1610,7 +1913,16 @@
                     ${EyeIconSVG(state.showLoginPassword)}
                   </button>
                 </div>
-                <p class="text-[11px] text-slate-400 mt-1.5">SHA-256 protected sign-in · Recovery to ${BUSINESS_INFO.email}</p>
+                <div class="flex items-center justify-between mt-1.5">
+                  <button
+                    type="button"
+                    onclick="openForgotPasswordModal()"
+                    class="text-xs font-bold text-brandBlue-600 hover:text-brandBlue-800 hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                  <span class="text-[11px] text-slate-400">SHA-256 protected</span>
+                </div>
               </div>
 
               ${state.loginError ? `
@@ -1674,7 +1986,7 @@
                 const isActive = state.activeTab === item.id;
                 return `
                   <button
-                    onclick="state.activeTab = '${item.id}'; state.mobileNavOpen = false; render();"
+                    onclick="setActiveTab('${item.id}')"
                     class="w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold transition cursor-pointer relative ${
                       isActive
                         ? 'bg-white/15 text-white shadow-sm'
@@ -1771,19 +2083,19 @@
                   value="${state.checkoutSearch}"
                   oninput="state.checkoutSearch = this.value; render();"
                   onkeydown="if(event.key === 'Enter'){ event.preventDefault(); handleScannedCode(this.value); }"
-                  placeholder="Search item name, SKU, or scan barcode..."
+                  placeholder="Search item name, barcode, or scan barcode..."
                   class="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
                 />
                 <button
                   type="button"
                   onclick="openBarcodeScanner('checkout')"
-                  title="Scan Barcode / QR with Camera"
+                  title="Scan Barcode with Camera"
                   class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-bold text-xs flex items-center gap-2 shrink-0 shadow-xs cursor-pointer"
                 >
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/>
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6v12m4-12v12m4-12v12m4-12v12m4-12v12"/>
                   </svg>
-                  <span>Scan</span>
+                  <span>Barcode</span>
                 </button>
               </div>
               <div class="flex flex-wrap gap-2">
@@ -1805,7 +2117,7 @@
             ${state.inventory.length === 0 ? `
               <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-3">
                 <p class="text-base font-extrabold text-slate-800">No items in your catalog yet</p>
-                <p class="text-xs text-slate-500 max-w-md mx-auto">Add your stationery products, barcodes/SKUs, and cyber services in the Inventory tab to start billing.</p>
+                <p class="text-xs text-slate-500 max-w-md mx-auto">Add your stationery products, barcodes, and cyber services in the Inventory tab to start billing.</p>
                 <button
                   onclick="state.activeTab = 'inventory'; openInventoryModal(null);"
                   class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
@@ -1983,7 +2295,7 @@
 
               ${state.paymentMethod === 'Debt' ? `
                 <div class="bg-orange-50/80 p-3 rounded-xl border border-orange-200 text-[11px] text-brandOrange-700 font-semibold">
-                  Automatically logs this order into <strong>Debt Management</strong> under <strong>${state.checkoutCustomerName.trim() || 'the customer name entered above'}</strong>.
+                  Automatically logs items, quantities, and prices into <strong>Debt Management</strong> under <strong>${state.checkoutCustomerName.trim() || 'the customer name entered above'}</strong>.
                 </div>
               ` : ''}
             </div>
@@ -1998,7 +2310,7 @@
                 onclick="completeSale()"
                 class="w-full py-3.5 px-5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-brandOrange-500/25 transition cursor-pointer"
               >
-                Complete Sale & Print Receipt
+                Complete Sale & Thermal Receipt
               </button>
             </div>
           </div>
@@ -2020,7 +2332,7 @@
           <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 class="text-2xl font-extrabold text-slate-900">Inventory & Services</h2>
-              <p class="text-xs text-slate-500">Manage stationery stock levels, barcodes/SKUs, buying/selling prices, and cyber services</p>
+              <p class="text-xs text-slate-500">Manage stationery stock levels, barcodes, buying/selling prices, and cyber services</p>
             </div>
             <button
               onclick="openInventoryModal(null)"
@@ -2063,7 +2375,7 @@
                 type="text"
                 value="${state.invSearch}"
                 oninput="state.invSearch = this.value; render();"
-                placeholder="Filter inventory by name, SKU/barcode, or category..."
+                placeholder="Filter inventory by name, barcode, or category..."
                 class="w-full sm:w-96 px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
               />
             </div>
@@ -2073,7 +2385,7 @@
                 <thead>
                   <tr class="bg-slate-50 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200">
                     <th class="py-3 px-4">Photo</th>
-                    <th class="py-3 px-4">SKU / Barcode</th>
+                    <th class="py-3 px-4">Barcode</th>
                     <th class="py-3 px-4">Item / Service Name</th>
                     <th class="py-3 px-4">Category</th>
                     <th class="py-3 px-4 text-right">Buying (KES)</th>
@@ -2153,13 +2465,13 @@
                     <input id="inv-name" type="text" required value="${state.editingItem ? state.editingItem.name : ''}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                   </div>
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">SKU / Barcode</label>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Barcode</label>
                     <div class="flex gap-1.5">
                       <input id="inv-sku" type="text" placeholder="Scan or type barcode" value="${state.editingItem ? state.editingItem.sku : ''}" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
                       <button
                         type="button"
                         onclick="openBarcodeScanner('inventory')"
-                        title="Scan Barcode / QR"
+                        title="Scan Barcode"
                         class="px-3 py-2 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold shrink-0 cursor-pointer"
                       >
                         Scan
@@ -2206,6 +2518,153 @@
       `;
     }
 
+    function renderWhatsAppImageModal() {
+      if (!state.waImageModal) return '';
+      const debt = state.debts.find(d => d.id === state.waImageModal.debtId);
+      if (!debt) return '';
+
+      const isAck = state.waImageModal.mode === 'acknowledgement' && state.waImageModal.paymentInfo;
+      const ack = state.waImageModal.paymentInfo;
+      const items = getDebtLineItems(debt);
+      const isPartial = debt.balance > 0 && debt.amountPaid > 0;
+
+      return `
+        <div class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
+          <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 space-y-4 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">WhatsApp Image Generator</span>
+                <h3 class="text-lg font-extrabold text-slate-900">
+                  ${isAck ? 'Payment Acknowledgement Image' : 'Debt Statement Image'}
+                </h3>
+              </div>
+              <button onclick="state.waImageModal = null; state.waImagePreviewUrl = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
+            </div>
+
+            <!-- Visual Card Used to Render PNG Image -->
+            <div id="wa-visual-card" class="bg-white rounded-2xl border-2 border-brandBlue-600 p-5 space-y-3.5 text-slate-900">
+              <div class="flex items-start justify-between border-b border-slate-200 pb-3">
+                <div>
+                  <h4 class="text-base font-extrabold text-brandBlue-700 uppercase">${BUSINESS_INFO.name}</h4>
+                  <p class="text-[11px] text-slate-600">${BUSINESS_INFO.location} · Tel: ${BUSINESS_INFO.tel}</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
+                  isAck
+                    ? (ack.isPartial ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')
+                    : (debt.balance <= 0 ? 'bg-emerald-100 text-emerald-800' : isPartial ? 'bg-amber-100 text-amber-800' : 'bg-orange-100 text-brandOrange-700')
+                }">
+                  ${isAck ? (ack.isPartial ? 'Partial Paid' : 'Paid in Full') : (debt.balance <= 0 ? 'Cleared' : isPartial ? 'Partial Paid' : 'Pending')}
+                </span>
+              </div>
+
+              <div class="flex justify-between text-xs bg-slate-50 p-3 rounded-xl">
+                <div>
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Customer</p>
+                  <p class="font-extrabold text-slate-900">${debt.customerName}</p>
+                  ${debt.phone ? `<p class="font-mono text-[11px] text-slate-600">${debt.phone}</p>` : ''}
+                </div>
+                <div class="text-right">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Date & Time</p>
+                  <p class="font-mono text-[11px] text-slate-700">${isAck ? `${ack.date} ${ack.time}` : getNowFormatted().full}</p>
+                </div>
+              </div>
+
+              ${isAck ? `
+                <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5 text-xs">
+                  <p class="font-extrabold text-emerald-900 uppercase text-[11px]">Payment Acknowledgement</p>
+                  <div class="flex justify-between"><span>Amount Paid Now:</span><strong class="font-mono text-emerald-800">KES ${formatKES(ack.amountPaid)}</strong></div>
+                  <div class="flex justify-between"><span>Method:</span><strong class="font-mono">${ack.method}${ack.ref ? ` (${ack.ref})` : ''}</strong></div>
+                  <div class="flex justify-between"><span>Total Paid to Date:</span><strong class="font-mono">KES ${formatKES(debt.amountPaid)}</strong></div>
+                  <div class="flex justify-between pt-1.5 border-t border-emerald-200 text-sm">
+                    <span class="font-extrabold">${ack.isPartial ? 'Remaining Balance (Partial):' : 'Remaining Balance:'}</span>
+                    <strong class="font-mono ${ack.isPartial ? 'text-brandOrange-700' : 'text-emerald-700'}">KES ${formatKES(ack.balanceAfter)}</strong>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div>
+                <p class="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Items (Qty · Item · Price)</p>
+                <div class="border border-slate-200 rounded-xl overflow-hidden text-xs">
+                  <table class="w-full text-left border-collapse">
+                    <thead>
+                      <tr class="bg-slate-100 text-[10px] font-bold uppercase text-slate-600">
+                        <th class="py-1.5 px-2.5">Item</th>
+                        <th class="py-1.5 px-2 text-center">Qty</th>
+                        <th class="py-1.5 px-2 text-right">Price</th>
+                        <th class="py-1.5 px-2.5 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${items.map(it => {
+                        const qty = Number(it.qty) || 1;
+                        const price = Number(it.price) || 0;
+                        const total = Number(it.total) || (qty * price);
+                        return `
+                          <tr>
+                            <td class="py-1.5 px-2.5 font-semibold">${it.name}</td>
+                            <td class="py-1.5 px-2 text-center font-mono">${qty}</td>
+                            <td class="py-1.5 px-2 text-right font-mono">${formatKES(price)}</td>
+                            <td class="py-1.5 px-2.5 text-right font-mono font-bold">${formatKES(total)}</td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-center text-xs">
+                <div class="bg-slate-50 p-2 rounded-lg">
+                  <p class="text-[10px] text-slate-500">Total Credit</p>
+                  <p class="font-mono font-extrabold">KES ${formatKES(debt.totalOwed)}</p>
+                </div>
+                <div class="bg-slate-50 p-2 rounded-lg">
+                  <p class="text-[10px] text-slate-500">Paid</p>
+                  <p class="font-mono font-extrabold text-emerald-700">KES ${formatKES(debt.amountPaid)}</p>
+                </div>
+                <div class="bg-orange-50 p-2 rounded-lg">
+                  <p class="text-[10px] text-brandOrange-700">Balance Due</p>
+                  <p class="font-mono font-extrabold text-brandOrange-700">KES ${formatKES(debt.balance)}</p>
+                </div>
+              </div>
+
+              <p class="text-[10px] text-center text-slate-500 font-mono">
+                Paybill: ${BUSINESS_INFO.paybill} · Acc: ${BUSINESS_INFO.accountNumber} · Thank you
+              </p>
+            </div>
+
+            ${state.waImageGenerating ? `
+              <p class="text-xs font-semibold text-brandBlue-700 text-center">Rendering image...</p>
+            ` : state.waImagePreviewUrl ? `
+              <div class="space-y-1.5">
+                <p class="text-[11px] font-bold text-emerald-700">PNG Image Ready:</p>
+                <img src="${state.waImagePreviewUrl}" alt="Statement Preview" class="w-full rounded-xl border border-slate-200 shadow-xs" />
+              </div>
+            ` : ''}
+
+            <div class="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onclick="downloadWhatsAppImageFile()"
+                ${!state.waImagePreviewUrl ? 'disabled' : ''}
+                class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Download Image (PNG)
+              </button>
+              <button
+                type="button"
+                onclick="shareImageToWhatsApp()"
+                ${!state.waImagePreviewUrl ? 'disabled' : ''}
+                class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Share Image to WhatsApp
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     function renderDebtsView() {
       const q = state.debtSearch.toLowerCase();
       const filteredDebts = state.debts.filter(d =>
@@ -2215,13 +2674,15 @@
       const totalOutstanding = state.debts.reduce((sum, d) => sum + d.balance, 0);
       const activeDebtObj = state.debts.find(d => d.id === state.activeDebtModal);
       const historyDebtObj = state.debts.find(d => d.id === state.activeDebtHistoryModal);
+      const ackObj = state.lastPaymentAck;
+      const ackDebt = ackObj ? state.debts.find(d => d.id === ackObj.debtId) : null;
 
       return `
         <div class="space-y-6">
           <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 class="text-2xl font-extrabold text-slate-900">Debt Management</h2>
-              <p class="text-xs text-slate-500">Automatic customer credit ledger with one-click WhatsApp & SMS statement sharing</p>
+              <p class="text-xs text-slate-500">Tracks item, quantity & price, partial payments, payment acknowledgements, and WhatsApp images</p>
             </div>
             <button
               onclick="state.newDebtModalOpen = true; render();"
@@ -2230,6 +2691,45 @@
               + Log New Customer Debt
             </button>
           </div>
+
+          ${ackObj && ackDebt ? `
+            <div class="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div class="space-y-0.5 text-xs">
+                <p class="font-extrabold text-emerald-950 text-sm">
+                  Payment Acknowledgement Ready — ${ackDebt.customerName} (${ackObj.isPartial ? 'PARTIAL PAID' : 'PAID IN FULL'})
+                </p>
+                <p class="text-emerald-800 font-mono">
+                  Paid: KES ${formatKES(ackObj.amountPaid)} · Remaining Balance: KES ${formatKES(ackObj.balanceAfter)} · ${ackObj.date} ${ackObj.time}
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  onclick="openWhatsAppImageModal('${ackDebt.id}', 'acknowledgement', state.lastPaymentAck)"
+                  class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  WhatsApp Image
+                </button>
+                <button
+                  onclick="sendPaymentAcknowledgementWhatsApp('${ackDebt.id}', state.lastPaymentAck)"
+                  class="px-3.5 py-2 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Send Ack (WA Text)
+                </button>
+                <button
+                  onclick="sendPaymentAcknowledgementSMS('${ackDebt.id}', state.lastPaymentAck)"
+                  class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Send Ack (SMS)
+                </button>
+                <button
+                  onclick="state.lastPaymentAck = null; render();"
+                  class="px-2.5 py-2 rounded-xl bg-white border border-emerald-200 text-emerald-900 text-xs font-bold cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ` : ''}
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="bg-white p-5 rounded-2xl border border-slate-200">
@@ -2259,64 +2759,79 @@
                   <tr class="bg-slate-50 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200">
                     <th class="py-3 px-4">Date</th>
                     <th class="py-3 px-4">Customer & Phone</th>
-                    <th class="py-3 px-4">Items / Services</th>
+                    <th class="py-3 px-4">Items (Qty & Price)</th>
                     <th class="py-3 px-4 text-right">Total (KES)</th>
                     <th class="py-3 px-4 text-right">Paid (KES)</th>
                     <th class="py-3 px-4 text-right">Balance (KES)</th>
-                    <th class="py-3 px-4 text-right">History & Share</th>
+                    <th class="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-sm">
                   ${filteredDebts.length === 0 ? `
                     <tr><td colspan="7" class="py-10 text-center text-slate-400 text-xs">No customer debt records found.</td></tr>
-                  ` : filteredDebts.map(d => `
-                    <tr class="hover:bg-slate-50/70">
-                      <td class="py-3 px-4 font-mono text-xs text-slate-500 whitespace-nowrap">${d.date}</td>
-                      <td class="py-3 px-4">
-                        <p class="font-bold text-slate-900">${d.customerName}</p>
-                        <p class="text-xs font-mono text-slate-500">${d.phone || 'No phone saved'}</p>
-                      </td>
-                      <td class="py-3 px-4 text-xs text-slate-600 max-w-xs truncate" title="${d.itemsSummary}">${d.itemsSummary}</td>
-                      <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap">${formatKES(d.totalOwed)}</td>
-                      <td class="py-3 px-4 text-right font-mono text-xs text-emerald-600 whitespace-nowrap">${formatKES(d.amountPaid)}</td>
-                      <td class="py-3 px-4 text-right font-mono font-extrabold whitespace-nowrap ${d.balance > 0 ? 'text-brandOrange-600' : 'text-emerald-600'}">
-                        ${formatKES(d.balance)}
-                      </td>
-                      <td class="py-3 px-4 text-right whitespace-nowrap">
-                        <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <button
-                            onclick="openDebtHistoryModal('${d.id}')"
-                            title="View Full Date History"
-                            class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
-                          >
-                            History
-                          </button>
-                          <button
-                            onclick="shareDebtViaWhatsApp('${d.id}')"
-                            title="Send Statement via WhatsApp"
-                            class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                          >
-                            WhatsApp
-                          </button>
-                          <button
-                            onclick="shareDebtViaSMS('${d.id}')"
-                            title="Send Statement via SMS"
-                            class="px-2.5 py-1.5 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer"
-                          >
-                            SMS
-                          </button>
-                          ${d.balance > 0 ? `
+                  ` : filteredDebts.map(d => {
+                    const isPartial = d.balance > 0 && d.amountPaid > 0;
+                    const itemsList = getDebtLineItems(d);
+                    return `
+                      <tr class="hover:bg-slate-50/70">
+                        <td class="py-3 px-4 font-mono text-xs text-slate-500 whitespace-nowrap">${d.date}</td>
+                        <td class="py-3 px-4">
+                          <div class="flex items-center gap-2">
+                            <p class="font-bold text-slate-900">${d.customerName}</p>
+                            ${isPartial ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800">Partial Paid</span>` : ''}
+                          </div>
+                          <p class="text-xs font-mono text-slate-500">${d.phone || 'No phone saved'}</p>
+                        </td>
+                        <td class="py-3 px-4 text-xs text-slate-700">
+                          <div class="space-y-0.5 max-w-xs">
+                            ${itemsList.map(it => `
+                              <div class="font-mono text-[11px]">
+                                <span class="font-bold">${Number(it.qty) || 1}x</span> ${it.name} @ <span class="font-semibold">KES ${formatKES(it.price)}</span>
+                              </div>
+                            `).join('')}
+                          </div>
+                        </td>
+                        <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap">${formatKES(d.totalOwed)}</td>
+                        <td class="py-3 px-4 text-right font-mono text-xs text-emerald-600 whitespace-nowrap">${formatKES(d.amountPaid)}</td>
+                        <td class="py-3 px-4 text-right font-mono font-extrabold whitespace-nowrap ${d.balance > 0 ? 'text-brandOrange-600' : 'text-emerald-600'}">
+                          ${formatKES(d.balance)}
+                        </td>
+                        <td class="py-3 px-4 text-right whitespace-nowrap">
+                          <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
                             <button
-                              onclick="openDebtPaymentModal('${d.id}')"
-                              class="px-2.5 py-1.5 rounded-lg bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-bold cursor-pointer"
+                              onclick="openDebtHistoryModal('${d.id}')"
+                              title="View Full Date History"
+                              class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
                             >
-                              Pay
+                              History
                             </button>
-                          ` : `<span class="px-2 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">Cleared</span>`}
-                        </div>
-                      </td>
-                    </tr>
-                  `).join('')}
+                            <button
+                              onclick="openWhatsAppImageModal('${d.id}', 'statement', null)"
+                              title="Generate & Share Statement Image on WhatsApp"
+                              class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                            >
+                              WhatsApp Img
+                            </button>
+                            <button
+                              onclick="shareDebtViaSMS('${d.id}')"
+                              title="Send Statement via SMS"
+                              class="px-2.5 py-1.5 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer"
+                            >
+                              SMS
+                            </button>
+                            ${d.balance > 0 ? `
+                              <button
+                                onclick="openDebtPaymentModal('${d.id}')"
+                                class="px-2.5 py-1.5 rounded-lg bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-bold cursor-pointer"
+                              >
+                                Pay
+                              </button>
+                            ` : `<span class="px-2 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">Cleared</span>`}
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
                 </tbody>
               </table>
             </div>
@@ -2348,6 +2863,16 @@
                   <p class="text-[11px] font-semibold text-slate-500">Balance Due</p>
                   <p class="text-sm font-extrabold font-mono text-brandOrange-600">KES ${formatKES(historyDebtObj.balance)}</p>
                 </div>
+              </div>
+
+              <div class="border border-slate-200 rounded-xl p-3 bg-slate-50/60 text-xs space-y-1">
+                <p class="font-bold text-slate-700 uppercase text-[10px]">Itemized Credit Breakdown</p>
+                ${getDebtLineItems(historyDebtObj).map(it => `
+                  <div class="flex justify-between font-mono text-[11px]">
+                    <span>${Number(it.qty) || 1}x ${it.name} @ KES ${formatKES(it.price)}</span>
+                    <span class="font-bold">KES ${formatKES(it.total || ((Number(it.qty) || 1) * (Number(it.price) || 0)))}</span>
+                  </div>
+                `).join('')}
               </div>
 
               <div class="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
@@ -2408,10 +2933,10 @@
                     Send via Message (SMS)
                   </button>
                   <button
-                    onclick="shareDebtViaWhatsApp('${historyDebtObj.id}')"
+                    onclick="closeDebtHistoryModal(); openWhatsAppImageModal('${historyDebtObj.id}', 'statement', null);"
                     class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer"
                   >
-                    Share on WhatsApp
+                    WhatsApp Image
                   </button>
                 </div>
               </div>
@@ -2426,7 +2951,7 @@
               <p class="text-xs text-slate-500 mt-0.5">Customer: <strong>${activeDebtObj.customerName}</strong> · Balance: <strong class="text-brandOrange-600">KES ${formatKES(activeDebtObj.balance)}</strong></p>
               <form onsubmit="recordDebtPayment(event)" class="mt-4 space-y-4">
                 <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">Amount Paid (KES)</label>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Amount Paid (KES) — Partial or Full</label>
                   <input id="debt-pay-amount" type="number" step="0.01" max="${activeDebtObj.balance}" value="${activeDebtObj.balance}" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-sm" />
                 </div>
                 <div>
@@ -2463,12 +2988,18 @@
                   <input id="new-debt-phone" type="text" placeholder="e.g. 0712 345 678" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
                 <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">Items / Cyber Services Taken *</label>
-                  <input id="new-debt-items" type="text" required placeholder="e.g. Spiral binding & 20 pages printing" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Item / Cyber Service Name *</label>
+                  <input id="new-debt-item-name" type="text" required placeholder="e.g. Spiral binding / A4 Ream" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">Total Amount Owed (KES) *</label>
-                  <input id="new-debt-amount" type="number" step="0.01" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
+                    <input id="new-debt-item-qty" type="number" min="1" value="1" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Unit Price (KES) *</label>
+                    <input id="new-debt-item-price" type="number" step="0.01" min="0.01" required placeholder="0.00" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+                  </div>
                 </div>
                 <div class="pt-2 flex justify-end gap-2">
                   <button type="button" onclick="state.newDebtModalOpen = false; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
@@ -2478,6 +3009,8 @@
             </div>
           </div>
         ` : ''}
+
+        ${renderWhatsAppImageModal()}
       `;
     }
 
@@ -2516,7 +3049,7 @@
                     <th class="py-3 px-4">Items Sold</th>
                     <th class="py-3 px-4">Payment</th>
                     <th class="py-3 px-4 text-right">Total (KES)</th>
-                    <th class="py-3 px-4 text-right">Receipt</th>
+                    <th class="py-3 px-4 text-right">Thermal Receipt</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-sm">
@@ -2591,7 +3124,7 @@
                 Generate PDF
               </button>
               <button
-                onclick="printElement('daily-printable', 'Daily_Record_${selectedDate}')"
+                onclick="printElement('daily-printable', 'Daily_Record_${selectedDate}', 'a4')"
                 class="px-4 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
               >
                 Print
@@ -2740,7 +3273,7 @@
                 Generate PDF
               </button>
               <button
-                onclick="printElement('report-printable', 'Sales_Report_${selectedDate || 'All_Dates'}')"
+                onclick="printElement('report-printable', 'Sales_Report_${selectedDate || 'All_Dates'}', 'a4')"
                 class="px-4 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
               >
                 Print
@@ -3167,7 +3700,7 @@
         <div class="max-w-3xl space-y-6">
           <div>
             <h2 class="text-2xl font-extrabold text-slate-900">System Settings & Encryption</h2>
-            <p class="text-xs text-slate-500">Manage administrator password encryption, logo, receipt customization, and database backups</p>
+            <p class="text-xs text-slate-500">Manage administrator password encryption, logo, thermal receipt footer, and database backups</p>
           </div>
 
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
@@ -3200,7 +3733,7 @@
             </div>
 
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">Receipt Footer Message</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Thermal Receipt Footer Message</label>
               <div class="flex gap-2">
                 <input
                   type="text"
@@ -3269,93 +3802,69 @@
 
       return `
         <div class="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
-          <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-8 border border-slate-200">
-            <div id="receipt-printable" class="font-mono text-slate-900 text-xs bg-white p-4">
-              <div class="text-center space-y-1">
-                <h2 class="text-base font-extrabold tracking-tight font-sans">${BUSINESS_INFO.name}</h2>
-                <p class="text-[11px] font-semibold">${BUSINESS_INFO.location}</p>
-                <p class="text-[10px] text-slate-600">${BUSINESS_INFO.address}</p>
-                <p class="text-[10px] text-slate-600">Tel: ${BUSINESS_INFO.tel} | ${BUSINESS_INFO.email}</p>
-                <p class="text-[11px] pt-1">Thank you for shopping with us</p>
+          <div class="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-5 border border-slate-200 max-h-[92vh] overflow-y-auto">
+            <div id="receipt-printable" class="thermal-receipt-sheet">
+              <div class="text-center space-y-0.5">
+                <div class="text-sm font-extrabold uppercase tracking-tight">${BUSINESS_INFO.name}</div>
+                <div class="text-[10px]">${BUSINESS_INFO.location}</div>
+                <div class="text-[10px]">${BUSINESS_INFO.address}</div>
+                <div class="text-[10px]">Tel: ${BUSINESS_INFO.tel}</div>
+                <div class="text-[10px]">${BUSINESS_INFO.email}</div>
+                <div class="text-[10px] pt-1">Thank you for shopping with us</div>
               </div>
 
-              <div class="mt-4 pt-3 border-t border-dashed border-slate-400 space-y-1 text-[11px]">
-                <div class="flex justify-between">
-                  <span>Receipt</span>
-                  <span class="font-bold">${r.receiptNo}</span>
-                </div>
-                <div class="flex justify-between">
-                  <span>Date</span>
-                  <span>${r.date}</span>
-                </div>
-                <div class="flex justify-between">
-                  <span>Time</span>
-                  <span>${r.time}</span>
-                </div>
-                <div class="flex justify-between">
-                  <span>Cashier</span>
-                  <span>${r.cashier}</span>
-                </div>
+              <div class="mt-2.5 pt-2 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
+                <div class="flex justify-between"><span>Receipt:</span><span class="font-bold">${r.receiptNo}</span></div>
+                <div class="flex justify-between"><span>Date/Time:</span><span>${r.date} ${r.time}</span></div>
+                <div class="flex justify-between"><span>Cashier:</span><span>${r.cashier}</span></div>
               </div>
 
-              <div class="mt-3 pt-2 border-t border-dashed border-slate-400">
-                <div class="flex justify-between font-bold pb-1.5 border-b border-dashed border-slate-300">
-                  <span class="w-10">Qty</span>
+              <div class="mt-2 pt-1.5 border-t border-dashed border-slate-900">
+                <div class="flex justify-between font-bold pb-1 border-b border-dashed border-slate-400 text-[10px]">
+                  <span class="w-7">Qty</span>
                   <span class="flex-1">Item</span>
-                  <span class="text-right">Amount</span>
+                  <span class="text-right">Amt</span>
                 </div>
-                <div class="py-2 space-y-1.5">
+                <div class="py-1.5 space-y-1 text-[10px]">
                   ${r.items.map(item => `
-                    <div class="flex justify-between">
-                      <span class="w-10">${item.qty}</span>
-                      <span class="flex-1 pr-2">${item.name.toUpperCase()}</span>
-                      <span class="text-right">${formatKES(item.total)}</span>
+                    <div class="flex justify-between gap-1">
+                      <span class="w-7">${item.qty}</span>
+                      <span class="flex-1 break-words">${item.name.toUpperCase()}</span>
+                      <span class="text-right whitespace-nowrap">${formatKES(item.total)}</span>
                     </div>
                   `).join('')}
                 </div>
               </div>
 
-              <div class="mt-2 pt-2 border-t border-dashed border-slate-400 space-y-1 text-[11px]">
-                <div class="flex justify-between">
-                  <span>Items</span>
-                  <span>${r.totalItemsCount}</span>
-                </div>
-                <div class="flex justify-between">
-                  <span>Payment</span>
-                  <span>${r.paymentMethod}${r.mpesaRef ? ` (${r.mpesaRef})` : ''}</span>
-                </div>
-                <div class="flex justify-between">
-                  <span>Paybill / Acc</span>
-                  <span>${BUSINESS_INFO.paybill} / ${BUSINESS_INFO.accountNumber}</span>
-                </div>
+              <div class="mt-1.5 pt-1.5 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
+                <div class="flex justify-between"><span>Items Count:</span><span>${r.totalItemsCount}</span></div>
+                <div class="flex justify-between"><span>Payment:</span><span>${r.paymentMethod}${r.mpesaRef ? ` (${r.mpesaRef})` : ''}</span></div>
+                <div class="flex justify-between"><span>Paybill/Acc:</span><span>${BUSINESS_INFO.paybill}/${BUSINESS_INFO.accountNumber}</span></div>
                 ${r.paymentMethod === 'Debt' ? `
-                  <div class="flex justify-between text-brandOrange-700 font-bold">
-                    <span>Customer</span>
-                    <span>${r.customerName}</span>
-                  </div>
+                  <div class="flex justify-between font-bold"><span>Debtor:</span><span>${r.customerName}</span></div>
                 ` : ''}
-                <div class="flex justify-between text-sm font-extrabold pt-1.5">
+                <div class="flex justify-between text-xs font-extrabold pt-1 border-t border-dashed border-slate-900">
                   <span>TOTAL</span>
                   <span>KES ${formatKES(r.totalAmount)}</span>
                 </div>
               </div>
 
-              <div class="mt-5 pt-3 border-t border-dashed border-slate-400 text-center space-y-1 text-[11px]">
-                <p>${state.receiptFooter}</p>
-                <p class="text-[10px] text-slate-500">Receipt ${r.receiptNo}</p>
+              <div class="mt-3 pt-2 border-t border-dashed border-slate-900 text-center space-y-0.5 text-[10px]">
+                <div>${state.receiptFooter}</div>
+                <div>${r.receiptNo}</div>
               </div>
             </div>
 
-            <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-end gap-4">
+            <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-3">
               <button
-                onclick="printElement('receipt-printable', '${r.receiptNo}')"
-                class="px-5 py-2.5 rounded-xl text-brandBlue-700 hover:bg-brandBlue-50 font-extrabold text-sm transition cursor-pointer"
+                onclick="printElement('receipt-printable', '${r.receiptNo}', 'thermal')"
+                class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-extrabold text-xs transition cursor-pointer"
               >
-                Print (A4)
+                Print Thermal (80mm)
               </button>
               <button
                 onclick="state.activeReceipt = null; render();"
-                class="px-6 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white font-extrabold text-sm shadow-md shadow-brandOrange-500/25 transition cursor-pointer"
+                class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white font-extrabold text-xs shadow-md shadow-brandOrange-500/25 transition cursor-pointer"
               >
                 New sale
               </button>
@@ -3372,14 +3881,14 @@
           <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-200 space-y-4">
             <div class="flex items-center justify-between">
               <div>
-                <h3 class="text-base font-extrabold text-slate-900">${state.scannerTarget === 'inventory' ? 'Inventory Barcode Scanner' : 'Checkout Barcode & QR Scanner'}</h3>
+                <h3 class="text-base font-extrabold text-slate-900">${state.scannerTarget === 'inventory' ? 'Inventory Barcode Scanner' : 'Checkout Barcode Scanner'}</h3>
                 <p id="scanner-status-text" class="text-xs text-slate-500">${state.scannerStatus}</p>
               </div>
               <button onclick="closeBarcodeScanner()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
 
             <div class="scanner-rect-frame">
-              <div id="qr-reader" class="w-full h-full"></div>
+              <div id="barcode-reader" class="w-full h-full"></div>
               <div class="scanner-corner tl"></div>
               <div class="scanner-corner tr"></div>
               <div class="scanner-corner bl"></div>
@@ -3391,12 +3900,12 @@
               <input
                 id="manual-scan-input"
                 type="text"
-                placeholder="Or scan with handheld USB scanner / type SKU..."
+                placeholder="Scan with USB barcode scanner or type barcode..."
                 autofocus
                 class="flex-1 px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs"
               />
               <button type="submit" class="px-4 py-2 rounded-xl bg-brandOrange-500 text-white text-xs font-extrabold cursor-pointer">
-                ${state.scannerTarget === 'inventory' ? 'Use SKU' : 'Add'}
+                ${state.scannerTarget === 'inventory' ? 'Use Barcode' : 'Add'}
               </button>
             </form>
           </div>
