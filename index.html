@@ -2295,4 +2295,1015 @@
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-700 mb-1">M-PESA Code / Reference</label>
-                  <input id="debt-pay-ref" type="text" placeholder="Optional transaction code" class="w-full
+                  <input id="debt-pay-ref" type="text" placeholder="Optional transaction code" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs uppercase" />
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                  <button type="button" onclick="closeDebtPaymentModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                  <button type="submit" class="px-5 py-2 rounded-xl bg-brandOrange-500 text-white text-xs font-bold">Confirm Payment</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ` : ''}
+
+        ${state.newDebtModalOpen ? `
+          <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+              <h3 class="text-lg font-extrabold text-slate-900">Log New Customer Credit</h3>
+              <form onsubmit="createManualDebt(event)" class="mt-4 space-y-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Customer Name *</label>
+                  <input id="new-debt-name" type="text" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
+                  <input id="new-debt-phone" type="text" placeholder="e.g. 0712 345 678" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Items / Cyber Services Taken *</label>
+                  <input id="new-debt-items" type="text" required placeholder="e.g. Spiral binding & 20 pages printing" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Total Amount Owed (KES) *</label>
+                  <input id="new-debt-amount" type="number" step="0.01" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                  <button type="button" onclick="state.newDebtModalOpen = false; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                  <button type="submit" class="px-5 py-2 rounded-xl bg-brandBlue-600 text-white text-xs font-bold">Save Debt</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function renderSalesHistoryView() {
+      const q = state.salesSearch.toLowerCase();
+      const filteredSales = state.sales.filter(s =>
+        s.receiptNo.toLowerCase().includes(q) ||
+        s.paymentMethod.toLowerCase().includes(q) ||
+        s.date.includes(q) ||
+        s.items.some(i => i.name.toLowerCase().includes(q))
+      );
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-2xl font-extrabold text-slate-900">Sales History</h2>
+              <p class="text-xs text-slate-500">Complete audit log of every receipt issued at ${BUSINESS_INFO.name}</p>
+            </div>
+            <input
+              type="text"
+              value="${state.salesSearch}"
+              oninput="state.salesSearch = this.value; render();"
+              placeholder="Search receipt #, date, item, or M-PESA/Cash..."
+              class="w-full sm:w-80 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+            />
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-50 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                    <th class="py-3 px-4">Receipt No.</th>
+                    <th class="py-3 px-4">Date & Time</th>
+                    <th class="py-3 px-4">Items Sold</th>
+                    <th class="py-3 px-4">Payment</th>
+                    <th class="py-3 px-4 text-right">Total (KES)</th>
+                    <th class="py-3 px-4 text-right">Receipt</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 text-sm">
+                  ${filteredSales.length === 0 ? `
+                    <tr><td colspan="6" class="py-10 text-center text-slate-400 text-xs">No sales transactions recorded yet.</td></tr>
+                  ` : filteredSales.map(s => `
+                    <tr class="hover:bg-slate-50/70">
+                      <td class="py-3 px-4 font-mono text-xs font-bold text-brandBlue-700">${s.receiptNo}</td>
+                      <td class="py-3 px-4 font-mono text-xs text-slate-500">${s.date} ${s.time}</td>
+                      <td class="py-3 px-4 text-xs text-slate-700">${s.items.map(i => `${i.qty}× ${i.name}`).join(', ')}</td>
+                      <td class="py-3 px-4">
+                        <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                          s.paymentMethod === 'M-PESA'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : s.paymentMethod === 'Debt'
+                            ? 'bg-orange-100 text-brandOrange-700'
+                            : 'bg-blue-100 text-brandBlue-700'
+                        }">
+                          ${s.paymentMethod}${s.mpesaRef ? ` (${s.mpesaRef})` : ''}
+                        </span>
+                      </td>
+                      <td class="py-3 px-4 text-right font-mono font-extrabold text-slate-900">${formatKES(s.totalAmount)}</td>
+                      <td class="py-3 px-4 text-right">
+                        <button
+                          onclick="openReceiptById('${s.id}')"
+                          class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-brandOrange-500 hover:text-white text-xs font-bold transition cursor-pointer"
+                        >
+                          View / Print
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDailyRecordsView() {
+      const selectedDate = state.dailyFilterDate;
+      const daySales = state.sales.filter(s => s.isoDate === selectedDate);
+
+      const cashTotal = daySales.filter(s => s.paymentMethod === 'Cash').reduce((sum, s) => sum + s.totalAmount, 0);
+      const mpesaTotal = daySales.filter(s => s.paymentMethod === 'M-PESA').reduce((sum, s) => sum + s.totalAmount, 0);
+      const debtTotal = daySales.filter(s => s.paymentMethod === 'Debt').reduce((sum, s) => sum + s.totalAmount, 0);
+      const grandTotal = cashTotal + mpesaTotal + debtTotal;
+      const estProfit = daySales.reduce((sum, s) => sum + (s.totalProfit || 0), 0);
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4 no-print">
+            <div>
+              <h2 class="text-2xl font-extrabold text-slate-900">Daily Records & Cash-Up</h2>
+              <p class="text-xs text-slate-500">End-of-day Cash, M-PESA, and Credit reconciliation</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div class="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
+                <span class="text-xs font-bold text-slate-500">Select Date:</span>
+                <input
+                  type="date"
+                  value="${selectedDate}"
+                  onchange="state.dailyFilterDate = this.value; render();"
+                  class="text-sm font-mono font-bold text-brandBlue-700 focus:outline-none"
+                />
+              </div>
+              <button
+                onclick="downloadElementAsPDF('daily-printable', 'Daily_Record_${selectedDate}')"
+                class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+              >
+                Generate PDF
+              </button>
+              <button
+                onclick="printElement('daily-printable', 'Daily_Record_${selectedDate}')"
+                class="px-4 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+              >
+                Print
+              </button>
+            </div>
+          </div>
+
+          <div id="daily-printable" class="space-y-6 bg-white p-5 sm:p-6 rounded-2xl border border-slate-200">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
+              <div class="flex items-center gap-3">
+                ${BrandLogoSVG("w-12 h-12 shrink-0")}
+                <div>
+                  <h3 class="text-lg font-extrabold text-brandBlue-700 uppercase">${BUSINESS_INFO.name}</h3>
+                  <p class="text-xs text-slate-500">${BUSINESS_INFO.location} · Tel: ${BUSINESS_INFO.tel}</p>
+                </div>
+              </div>
+              <div class="text-right">
+                <span class="text-xs font-extrabold uppercase text-brandOrange-600">Daily Cash-Up Record</span>
+                <p class="font-mono text-xs font-bold text-slate-700">Record Date: ${selectedDate}</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <p class="text-[11px] font-bold text-slate-400 uppercase">Total Daily Turnover</p>
+                <p class="text-lg font-extrabold font-mono text-brandBlue-700 mt-1">KES ${formatKES(grandTotal)}</p>
+                <p class="text-xs text-slate-400 mt-1">${daySales.length} transactions</p>
+              </div>
+              <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <p class="text-[11px] font-bold text-slate-400 uppercase">Cash in Drawer</p>
+                <p class="text-lg font-extrabold font-mono text-slate-900 mt-1">KES ${formatKES(cashTotal)}</p>
+                <p class="text-xs text-blue-600 mt-1">Physical cash</p>
+              </div>
+              <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <p class="text-[11px] font-bold text-slate-400 uppercase">M-PESA Till / Phone</p>
+                <p class="text-lg font-extrabold font-mono text-emerald-600 mt-1">KES ${formatKES(mpesaTotal)}</p>
+                <p class="text-xs text-emerald-600 mt-1">Mobile money</p>
+              </div>
+              <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <p class="text-[11px] font-bold text-slate-400 uppercase">Credit Issued</p>
+                <p class="text-lg font-extrabold font-mono text-amber-600 mt-1">KES ${formatKES(debtTotal)}</p>
+                <p class="text-xs text-amber-600 mt-1">Added to debts</p>
+              </div>
+              <div class="bg-brandBlue-700 text-white p-4 rounded-2xl">
+                <p class="text-[11px] font-bold text-blue-200 uppercase">Est. Net Profit</p>
+                <p class="text-lg font-extrabold font-mono mt-1">KES ${formatKES(estProfit)}</p>
+                <p class="text-xs text-blue-200 mt-1">After stock cost</p>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="font-bold text-slate-900 text-sm mb-3">Transactions for ${selectedDate}</h3>
+              ${daySales.length === 0 ? `
+                <p class="text-sm text-slate-400 py-8 text-center">No sales recorded on this date.</p>
+              ` : `
+                <div class="space-y-2">
+                  ${daySales.map(s => `
+                    <div class="flex flex-wrap items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100 text-sm">
+                      <div class="flex items-center gap-3">
+                        <span class="font-mono text-xs text-slate-400">${s.time}</span>
+                        <span class="font-mono text-xs font-bold text-brandBlue-700">${s.receiptNo}</span>
+                        <span class="text-xs text-slate-600">${s.items.map(i => `${i.qty}x ${i.name}`).join(', ')}</span>
+                      </div>
+                      <div class="flex items-center gap-4">
+                        <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200">${s.paymentMethod}</span>
+                        <span class="font-mono font-extrabold text-slate-900">KES ${formatKES(s.totalAmount)}</span>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+
+            <div class="pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+              <span>${BUSINESS_INFO.name}</span>
+              <span class="font-mono live-clock-text">${state.liveClock}</span>
+              <span class="font-mono font-semibold">Page 1 of 1</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderReportsView() {
+      const selectedDate = state.reportFilterDate;
+      const filteredSales = selectedDate
+        ? state.sales.filter(s => s.isoDate === selectedDate)
+        : state.sales;
+
+      const totalRevenue = filteredSales.reduce((sum, s) => sum + s.totalAmount, 0);
+      const cashRev = filteredSales.filter(s => s.paymentMethod === 'Cash').reduce((sum, s) => sum + s.totalAmount, 0);
+      const mpesaRev = filteredSales.filter(s => s.paymentMethod === 'M-PESA').reduce((sum, s) => sum + s.totalAmount, 0);
+      const debtRev = filteredSales.filter(s => s.paymentMethod === 'Debt').reduce((sum, s) => sum + s.totalAmount, 0);
+
+      const itemMap = {};
+      filteredSales.forEach(s => {
+        s.items.forEach(i => {
+          if (!itemMap[i.name]) itemMap[i.name] = { name: i.name, qty: 0, rev: 0 };
+          itemMap[i.name].qty += i.qty;
+          itemMap[i.name].rev += i.total;
+        });
+      });
+      const topItems = Object.values(itemMap).sort((a, b) => b.rev - a.rev).slice(0, 8);
+
+      const pct = (val) => totalRevenue > 0 ? Math.round((val / totalRevenue) * 100) : 0;
+      const cashPct = pct(cashRev);
+      const mpesaPct = pct(mpesaRev);
+      const debtPct = totalRevenue > 0 ? Math.max(0, 100 - cashPct - mpesaPct) : 0;
+
+      const dateTotals = {};
+      state.sales.forEach(s => {
+        dateTotals[s.isoDate] = (dateTotals[s.isoDate] || 0) + s.totalAmount;
+      });
+      const trendDates = Object.keys(dateTotals).sort().slice(-7);
+      const maxTrendVal = Math.max(1, ...trendDates.map(d => dateTotals[d]));
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4 no-print">
+            <div>
+              <h2 class="text-2xl font-extrabold text-slate-900">Business Performance Reports</h2>
+              <p class="text-xs text-slate-500">Visual pie/donut & bar charts with exact-date filtering and PDF export</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div class="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
+                <span class="text-xs font-bold text-slate-500">Exact Date:</span>
+                <input
+                  type="date"
+                  value="${selectedDate}"
+                  onchange="state.reportFilterDate = this.value; render();"
+                  class="text-sm font-mono font-bold text-brandBlue-700 focus:outline-none"
+                />
+                ${selectedDate ? `
+                  <button
+                    onclick="state.reportFilterDate = ''; render();"
+                    class="text-[11px] font-bold text-brandOrange-600 hover:underline ml-1 cursor-pointer"
+                  >
+                    All Dates
+                  </button>
+                ` : ''}
+              </div>
+              <button
+                onclick="downloadElementAsPDF('report-printable', 'Sales_Report_${selectedDate || 'All_Dates'}')"
+                class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+              >
+                Generate PDF
+              </button>
+              <button
+                onclick="printElement('report-printable', 'Sales_Report_${selectedDate || 'All_Dates'}')"
+                class="px-4 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+              >
+                Print
+              </button>
+            </div>
+          </div>
+
+          <div id="report-printable" class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-6">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
+              <div class="flex items-center gap-3">
+                ${BrandLogoSVG("w-12 h-12 shrink-0")}
+                <div>
+                  <h3 class="text-lg font-extrabold text-brandBlue-700 uppercase">${BUSINESS_INFO.name}</h3>
+                  <p class="text-xs text-slate-500">${BUSINESS_INFO.location} · ${BUSINESS_INFO.address}</p>
+                </div>
+              </div>
+              <div class="text-right">
+                <span class="text-xs font-extrabold uppercase text-brandOrange-600">Performance Report</span>
+                <p class="font-mono text-xs font-bold text-slate-700">Period: ${selectedDate || 'All Recorded Dates'}</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-5">
+                <h3 class="font-extrabold text-slate-900 text-base">Payment Channel Share (Pie Chart)</h3>
+                <div class="flex flex-col sm:flex-row items-center gap-6">
+                  <div class="relative w-40 h-40 shrink-0 rounded-full shadow-inner flex items-center justify-center"
+                    style="background: ${
+                      totalRevenue > 0
+                        ? `conic-gradient(#004aad 0% ${cashPct}%, #10b981 ${cashPct}% ${cashPct + mpesaPct}%, #f37021 ${cashPct + mpesaPct}% 100%)`
+                        : '#e2e8f0'
+                    };"
+                  >
+                    <div class="w-24 h-24 rounded-full bg-white flex flex-col items-center justify-center text-center shadow-xs px-1">
+                      <span class="text-[10px] font-bold uppercase text-slate-400">Total</span>
+                      <span class="text-xs font-extrabold font-mono text-slate-900">KES ${formatKES(totalRevenue)}</span>
+                    </div>
+                  </div>
+
+                  <div class="flex-1 w-full space-y-3">
+                    <div class="flex items-center justify-between text-xs bg-white p-2.5 rounded-xl border border-slate-200">
+                      <span class="flex items-center gap-2 font-bold text-slate-700">
+                        <span class="w-3 h-3 rounded-full bg-brandBlue-600"></span> Cash (${cashPct}%)
+                      </span>
+                      <span class="font-mono font-bold text-brandBlue-700">KES ${formatKES(cashRev)}</span>
+                    </div>
+                    <div class="flex items-center justify-between text-xs bg-white p-2.5 rounded-xl border border-slate-200">
+                      <span class="flex items-center gap-2 font-bold text-slate-700">
+                        <span class="w-3 h-3 rounded-full bg-emerald-500"></span> M-PESA (${mpesaPct}%)
+                      </span>
+                      <span class="font-mono font-bold text-emerald-700">KES ${formatKES(mpesaRev)}</span>
+                    </div>
+                    <div class="flex items-center justify-between text-xs bg-white p-2.5 rounded-xl border border-slate-200">
+                      <span class="flex items-center gap-2 font-bold text-slate-700">
+                        <span class="w-3 h-3 rounded-full bg-brandOrange-500"></span> Credit/Debt (${debtPct}%)
+                      </span>
+                      <span class="font-mono font-bold text-brandOrange-600">KES ${formatKES(debtRev)}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200 flex flex-col justify-between">
+                <h3 class="font-extrabold text-slate-900 text-base mb-4">Daily Sales Trend (Bar Chart)</h3>
+                ${trendDates.length === 0 ? `
+                  <p class="text-xs text-slate-400 py-12 text-center">Record sales to view daily revenue bar graphs.</p>
+                ` : `
+                  <div class="h-44 flex items-end justify-around gap-2 pt-6 pb-2 px-2 bg-white rounded-xl border border-slate-200">
+                    ${trendDates.map(d => {
+                      const val = dateTotals[d];
+                      const barPct = Math.max(8, Math.round((val / maxTrendVal) * 100));
+                      return `
+                        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                          <span class="text-[9px] font-mono font-bold text-slate-600">${Math.round(val)}</span>
+                          <div class="w-full max-w-[34px] rounded-t-lg bg-gradient-to-t from-brandBlue-600 to-brandOrange-500 transition-all" style="height: ${barPct}%"></div>
+                          <span class="text-[10px] font-mono text-slate-500">${d.slice(5)}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                `}
+              </div>
+            </div>
+
+            <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200">
+              <h3 class="font-extrabold text-slate-900 text-base mb-4">Top Selling Items & Cyber Services</h3>
+              ${topItems.length === 0 ? `
+                <p class="text-xs text-slate-400 py-8 text-center">No sales recorded for this period.</p>
+              ` : `
+                <div class="space-y-2.5">
+                  ${topItems.map((item, idx) => {
+                    const topMax = topItems[0].rev || 1;
+                    const itemPct = Math.max(6, Math.round((item.rev / topMax) * 100));
+                    return `
+                      <div class="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                        <div class="flex items-center justify-between">
+                          <div class="flex items-center gap-3">
+                            <span class="w-6 h-6 rounded-full bg-brandBlue-600 text-white text-xs font-bold flex items-center justify-center">${idx + 1}</span>
+                            <div>
+                              <p class="text-xs font-bold text-slate-900">${item.name}</p>
+                              <p class="text-[11px] text-slate-500">${item.qty} units sold</p>
+                            </div>
+                          </div>
+                          <span class="font-mono font-bold text-xs text-brandBlue-700">KES ${formatKES(item.rev)}</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div class="h-full bg-brandOrange-500 rounded-full" style="width: ${itemPct}%"></div>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </div>
+
+            <div class="pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+              <span>${BUSINESS_INFO.name}</span>
+              <span class="font-mono live-clock-text">${state.liveClock}</span>
+              <span class="font-mono font-semibold">Page 1 of 1</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDocumentsView() {
+      const docSubtotal = state.docItems.reduce((sum, i) => sum + (i.qty * i.price), 0);
+      const isDeliveryNote = state.docType === 'Delivery Note';
+      const showMoney = !isDeliveryNote || state.docShowPricesOnDN;
+      const showPaymentDetails = state.docType === 'Invoice' || state.docType === 'Quotation';
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4 no-print">
+            <div>
+              <h2 class="text-2xl font-extrabold text-slate-900">Documents</h2>
+              <p class="text-xs text-slate-500">Download a PDF file directly or print official A4 Invoices, Quotations, and Delivery Notes</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <button
+                onclick="generateDocumentAction('pdf')"
+                class="px-5 py-3 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-extrabold text-xs sm:text-sm shadow-md flex items-center gap-2 cursor-pointer"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                </svg>
+                <span>Generate PDF</span>
+              </button>
+              <button
+                onclick="generateDocumentAction('print')"
+                class="px-5 py-3 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white font-extrabold text-xs sm:text-sm shadow-md flex items-center gap-2 cursor-pointer"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
+                </svg>
+                <span>Print ${state.docType}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div class="xl:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5 no-print">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1.5">Document type</label>
+                  <select
+                    onchange="changeDocType(this.value)"
+                    class="w-full px-3.5 py-2.5 rounded-xl border-2 border-brandOrange-400/70 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-brandBlue-600"
+                  >
+                    <option value="Invoice" ${state.docType === 'Invoice' ? 'selected' : ''}>Invoice</option>
+                    <option value="Quotation" ${state.docType === 'Quotation' ? 'selected' : ''}>Quotation</option>
+                    <option value="Delivery Note" ${state.docType === 'Delivery Note' ? 'selected' : ''}>Delivery note</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1.5">Document Number</label>
+                  <input
+                    type="text"
+                    value="${state.docNumber}"
+                    oninput="state.docNumber = this.value; const el = document.getElementById('doc-preview-number'); if(el) el.textContent = 'No: ' + this.value;"
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-mono font-bold text-brandBlue-700 focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                  />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1.5">Client / Organization Name</label>
+                  <input
+                    type="text"
+                    value="${state.docClientName}"
+                    oninput="updateDocPreviewField('docClientName', this.value)"
+                    placeholder="e.g. Maasai Mara University Dept."
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                  />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1.5">Phone / address</label>
+                  <input
+                    type="text"
+                    value="${state.docClientContact}"
+                    oninput="updateDocPreviewField('docClientContact', this.value)"
+                    placeholder="e.g. 0712 345 678 · Narok"
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">Notes / terms</label>
+                <input
+                  type="text"
+                  value="${state.docNotes}"
+                  oninput="updateDocPreviewField('docNotes', this.value)"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                />
+              </div>
+
+              ${isDeliveryNote ? `
+                <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    ${state.docShowPricesOnDN ? 'checked' : ''}
+                    onchange="state.docShowPricesOnDN = this.checked; render();"
+                  />
+                  Show unit prices & amounts on Delivery Note
+                </label>
+              ` : ''}
+
+              <div class="pt-3 border-t border-slate-100">
+                <label class="block text-xs font-bold text-slate-700 mb-2">Add from inventory</label>
+                ${state.inventory.length === 0 ? `
+                  <p class="text-xs text-slate-400">No inventory items added yet. Use custom item below or add stock in Inventory.</p>
+                ` : `
+                  <div class="flex flex-wrap items-center gap-2">
+                    <select
+                      onchange="state.docSelectedInvId = this.value;"
+                      class="flex-1 min-w-[150px] px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                    >
+                      ${state.inventory.map(item => `
+                        <option value="${item.id}" ${state.docSelectedInvId === item.id ? 'selected' : ''}>
+                          ${item.name} (KES ${item.sellPrice})
+                        </option>
+                      `).join('')}
+                    </select>
+                    <input
+                      type="number"
+                      min="1"
+                      value="${state.docSelectedInvQty}"
+                      oninput="state.docSelectedInvQty = this.value;"
+                      class="w-16 px-2.5 py-2.5 rounded-xl border border-slate-300 text-center text-xs font-bold shrink-0"
+                    />
+                    <button
+                      type="button"
+                      onclick="addDocItemFromInventory()"
+                      class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white font-bold text-xs shadow-sm shrink-0 cursor-pointer"
+                    >
+                      + Add
+                    </button>
+                  </div>
+                `}
+              </div>
+
+              <div class="pt-3 border-t border-slate-100">
+                <label class="block text-xs font-bold text-slate-700 mb-2">Add custom item</label>
+                <div class="space-y-2">
+                  <input
+                    type="text"
+                    value="${state.docCustomDesc}"
+                    oninput="state.docCustomDesc = this.value;"
+                    placeholder="Item or service description..."
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs"
+                  />
+                  <div class="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      value="${state.docCustomQty}"
+                      oninput="state.docCustomQty = this.value;"
+                      placeholder="Qty"
+                      class="w-20 px-2.5 py-2.5 rounded-xl border border-slate-300 text-center text-xs font-bold"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      value="${state.docCustomPrice}"
+                      oninput="state.docCustomPrice = this.value;"
+                      placeholder="Unit Price (KES)"
+                      class="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onclick="addDocCustomItem()"
+                      class="px-5 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-bold text-xs shadow-sm shrink-0 cursor-pointer"
+                    >
+                      + Add Item
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="xl:col-span-7">
+              <div id="a4-document-preview" class="bg-white rounded-2xl border border-slate-200 shadow-md p-6 sm:p-10 space-y-6">
+                <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b-2 border-brandBlue-600">
+                  <div class="flex items-start gap-3.5">
+                    ${BrandLogoSVG("w-16 h-16 shrink-0")}
+                    <div>
+                      <h3 class="text-lg sm:text-xl font-extrabold text-brandBlue-700 uppercase tracking-tight">${BUSINESS_INFO.name}</h3>
+                      <p class="text-xs font-semibold text-slate-700">${BUSINESS_INFO.location}</p>
+                      <p class="text-xs text-slate-500">${BUSINESS_INFO.address}</p>
+                      <p class="text-xs text-slate-600 font-medium mt-0.5">Tel: ${BUSINESS_INFO.tel} · Email: ${BUSINESS_INFO.email}</p>
+                    </div>
+                  </div>
+                  <div class="text-right space-y-1">
+                    <span class="inline-block px-3 py-1 rounded-full bg-brandOrange-100 text-brandOrange-700 text-xs font-extrabold uppercase tracking-wider">
+                      ${state.docType}
+                    </span>
+                    <p id="doc-preview-number" class="font-mono text-xs font-bold text-slate-800">No: ${state.docNumber}</p>
+                    <p class="font-mono text-[11px] text-slate-500 live-clock-text">${state.liveClock}</p>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100 text-xs">
+                  <div>
+                    <p class="text-[10px] font-bold uppercase text-slate-400">${isDeliveryNote ? 'Deliver To' : 'Billed To'}</p>
+                    <p id="doc-preview-client-name" class="font-bold text-slate-900 text-sm mt-0.5">${state.docClientName || 'Client / Customer Name'}</p>
+                    <p id="doc-preview-client-contact" class="text-slate-600 mt-0.5">${state.docClientContact || 'Phone / Address'}</p>
+                  </div>
+                  <div class="sm:text-right">
+                    <p class="text-[10px] font-bold uppercase text-slate-400">Notes / Terms</p>
+                    <p id="doc-preview-notes" class="text-slate-700 mt-0.5">${state.docNotes || '—'}</p>
+                  </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr class="bg-brandBlue-700 text-white uppercase text-[11px]">
+                        <th class="py-2.5 px-3 rounded-tl-lg">#</th>
+                        <th class="py-2.5 px-3">Description</th>
+                        <th class="py-2.5 px-3 text-center">Qty</th>
+                        ${showMoney ? `<th class="py-2.5 px-3 text-right">Unit Price</th><th class="py-2.5 px-3 text-right">Amount</th>` : ''}
+                        <th class="py-2.5 px-2 rounded-tr-lg text-right no-print"></th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200">
+                      ${state.docItems.length === 0 ? `
+                        <tr>
+                          <td colspan="${showMoney ? 6 : 4}" class="py-8 text-center text-slate-400">
+                            No items added yet. Select an item from inventory or add a custom line item before generating.
+                          </td>
+                        </tr>
+                      ` : state.docItems.map((item, i) => `
+                        <tr>
+                          <td class="py-2.5 px-3 font-mono text-slate-500">${i + 1}</td>
+                          <td class="py-2.5 px-3 font-semibold text-slate-900">${item.description}</td>
+                          <td class="py-2.5 px-3 text-center font-mono">${item.qty}</td>
+                          ${showMoney ? `
+                            <td class="py-2.5 px-3 text-right font-mono">${formatKES(item.price)}</td>
+                            <td class="py-2.5 px-3 text-right font-mono font-bold">${formatKES(item.qty * item.price)}</td>
+                          ` : ''}
+                          <td class="py-2.5 px-2 text-right no-print">
+                            <button onclick="removeDocItem('${item.id}')" class="text-red-500 hover:underline font-bold cursor-pointer">✕</button>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+
+                ${showMoney ? `
+                  <div class="flex flex-col items-end space-y-2">
+                    <div class="w-full sm:w-64 bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs">
+                      <div class="flex justify-between text-slate-600">
+                        <span>Subtotal</span>
+                        <span class="font-mono font-bold">KES ${formatKES(docSubtotal)}</span>
+                      </div>
+                      <div class="flex justify-between text-base font-extrabold text-brandBlue-700 pt-2 border-t border-slate-300">
+                        <span>TOTAL</span>
+                        <span class="font-mono">KES ${formatKES(docSubtotal)}</span>
+                      </div>
+                    </div>
+                    <p class="text-xs font-bold text-brandOrange-700">Price valid for 14 days</p>
+                  </div>
+                ` : ''}
+
+                ${showPaymentDetails ? `
+                  <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-4 text-xs space-y-1">
+                    <p class="font-extrabold uppercase text-brandBlue-800 tracking-wider">PAYMENT DETAILS</p>
+                    <p class="font-mono text-slate-800">Paybill Business Number: <strong>${BUSINESS_INFO.paybill}</strong></p>
+                    <p class="font-mono text-slate-800">Account Number: <strong>${BUSINESS_INFO.accountNumber}</strong></p>
+                  </div>
+                ` : ''}
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-slate-200 text-xs">
+                  <div class="space-y-2">
+                    <p class="font-extrabold text-slate-800 uppercase text-[11px]">Issued By: ${BUSINESS_INFO.name}</p>
+                    <p class="text-slate-600 pt-2">Name: ___________________________</p>
+                    <p class="text-slate-600 pt-2">Signature & Stamp: ________________</p>
+                  </div>
+                  <div class="space-y-2">
+                    <p class="font-extrabold text-slate-800 uppercase text-[11px]">Customer Acceptance</p>
+                    <p class="text-slate-600 pt-2">Name: ___________________________</p>
+                    <p class="text-slate-600 pt-2">Signature: _______________________</p>
+                  </div>
+                </div>
+
+                <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>${BUSINESS_INFO.name}</span>
+                  <span class="font-mono live-clock-text">${state.liveClock}</span>
+                  <span class="font-mono font-semibold">Page 1 of 1</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSettingsView() {
+      return `
+        <div class="max-w-3xl space-y-6">
+          <div>
+            <h2 class="text-2xl font-extrabold text-slate-900">System Settings & Encryption</h2>
+            <p class="text-xs text-slate-500">Manage administrator password encryption, logo, receipt customization, and database backups</p>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <h3 class="font-extrabold text-slate-900 text-base">Business Logo & Profile</h3>
+            <div class="flex flex-wrap items-center gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
+              ${BrandLogoSVG("w-16 h-16 shrink-0")}
+              <div class="flex-1 space-y-1.5">
+                <label class="block text-xs font-bold text-slate-700">Upload Business Logo Image</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onchange="handleBrandLogoUpload(this)"
+                  class="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-brandBlue-50 file:text-brandBlue-700 hover:file:bg-brandBlue-100 cursor-pointer"
+                />
+                ${state.customLogoSrc ? `
+                  <button type="button" onclick="state.customLogoSrc = ''; saveData(); render(); showToast('Reverted to default vector logo.');" class="text-[11px] font-bold text-red-500 hover:underline cursor-pointer">
+                    Reset to default logo
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-100">
+              <div><span class="text-slate-400">Business Name:</span> <strong class="text-slate-800">${BUSINESS_INFO.name}</strong></div>
+              <div><span class="text-slate-400">Location:</span> <strong class="text-slate-800">${BUSINESS_INFO.location}</strong></div>
+              <div><span class="text-slate-400">Telephone:</span> <strong class="text-slate-800">${BUSINESS_INFO.tel}</strong></div>
+              <div><span class="text-slate-400">Email:</span> <strong class="text-slate-800">${BUSINESS_INFO.email}</strong></div>
+              <div><span class="text-slate-400">Paybill:</span> <strong class="text-slate-800">${BUSINESS_INFO.paybill}</strong></div>
+              <div><span class="text-slate-400">Account No.:</span> <strong class="text-slate-800">${BUSINESS_INFO.accountNumber}</strong></div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Receipt Footer Message</label>
+              <div class="flex gap-2">
+                <input
+                  type="text"
+                  value="${state.receiptFooter}"
+                  oninput="state.receiptFooter = this.value;"
+                  class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+                <button onclick="saveData(); showToast('Receipt footer saved.');" class="px-4 py-2 rounded-xl bg-brandOrange-500 text-white text-xs font-bold cursor-pointer">
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+            <div class="flex items-center gap-3 mb-4">
+              <div class="w-9 h-9 rounded-xl bg-brandBlue-50 text-brandBlue-700 flex items-center justify-center font-bold">🔒</div>
+              <div>
+                <h3 class="font-extrabold text-slate-900 text-base">Administrator Password Encryption</h3>
+                <p class="text-xs text-slate-500">Your password is salted and hashed using SHA-256 cryptography</p>
+              </div>
+            </div>
+
+            <form onsubmit="handleChangePassword(event)" class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Current Password</label>
+                  <input id="set-curr-pass" type="password" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">New Password</label>
+                  <input id="set-new-pass" type="password" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Confirm New Password</label>
+                  <input id="set-conf-pass" type="password" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                </div>
+              </div>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer">
+                Update Encrypted Password
+              </button>
+            </form>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 class="font-extrabold text-slate-900 text-base">Database Backup & Maintenance</h3>
+              <p class="text-xs text-slate-500">Download a JSON backup of all sales, inventory, and customer debts</p>
+            </div>
+            <div class="flex gap-3">
+              <button onclick="exportBackupJSON()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">
+                Export Backup (.JSON)
+              </button>
+              <button onclick="clearAllData()" class="px-4 py-2.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer">
+                Clear All Records
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderReceiptModal() {
+      const r = state.activeReceipt;
+      if (!r) return '';
+
+      return `
+        <div class="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
+          <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-8 border border-slate-200">
+            <div id="receipt-printable" class="font-mono text-slate-900 text-xs bg-white p-4">
+              <div class="text-center space-y-1">
+                <h2 class="text-base font-extrabold tracking-tight font-sans">${BUSINESS_INFO.name}</h2>
+                <p class="text-[11px] font-semibold">${BUSINESS_INFO.location}</p>
+                <p class="text-[10px] text-slate-600">${BUSINESS_INFO.address}</p>
+                <p class="text-[10px] text-slate-600">Tel: ${BUSINESS_INFO.tel} | ${BUSINESS_INFO.email}</p>
+                <p class="text-[11px] pt-1">Thank you for shopping with us</p>
+              </div>
+
+              <div class="mt-4 pt-3 border-t border-dashed border-slate-400 space-y-1 text-[11px]">
+                <div class="flex justify-between">
+                  <span>Receipt</span>
+                  <span class="font-bold">${r.receiptNo}</span>
+                </div>
+                <div class="flex justify-between">
+                  <span>Date</span>
+                  <span>${r.date}</span>
+                </div>
+                <div class="flex justify-between">
+                  <span>Time</span>
+                  <span>${r.time}</span>
+                </div>
+                <div class="flex justify-between">
+                  <span>Cashier</span>
+                  <span>${r.cashier}</span>
+                </div>
+              </div>
+
+              <div class="mt-3 pt-2 border-t border-dashed border-slate-400">
+                <div class="flex justify-between font-bold pb-1.5 border-b border-dashed border-slate-300">
+                  <span class="w-10">Qty</span>
+                  <span class="flex-1">Item</span>
+                  <span class="text-right">Amount</span>
+                </div>
+                <div class="py-2 space-y-1.5">
+                  ${r.items.map(item => `
+                    <div class="flex justify-between">
+                      <span class="w-10">${item.qty}</span>
+                      <span class="flex-1 pr-2">${item.name.toUpperCase()}</span>
+                      <span class="text-right">${formatKES(item.total)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="mt-2 pt-2 border-t border-dashed border-slate-400 space-y-1 text-[11px]">
+                <div class="flex justify-between">
+                  <span>Items</span>
+                  <span>${r.totalItemsCount}</span>
+                </div>
+                <div class="flex justify-between">
+                  <span>Payment</span>
+                  <span>${r.paymentMethod}${r.mpesaRef ? ` (${r.mpesaRef})` : ''}</span>
+                </div>
+                <div class="flex justify-between">
+                  <span>Paybill / Acc</span>
+                  <span>${BUSINESS_INFO.paybill} / ${BUSINESS_INFO.accountNumber}</span>
+                </div>
+                ${r.paymentMethod === 'Debt' ? `
+                  <div class="flex justify-between text-brandOrange-700 font-bold">
+                    <span>Customer</span>
+                    <span>${r.customerName}</span>
+                  </div>
+                ` : ''}
+                <div class="flex justify-between text-sm font-extrabold pt-1.5">
+                  <span>TOTAL</span>
+                  <span>KES ${formatKES(r.totalAmount)}</span>
+                </div>
+              </div>
+
+              <div class="mt-5 pt-3 border-t border-dashed border-slate-400 text-center space-y-1 text-[11px]">
+                <p>${state.receiptFooter}</p>
+                <p class="text-[10px] text-slate-500">Receipt ${r.receiptNo}</p>
+              </div>
+            </div>
+
+            <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-end gap-4">
+              <button
+                onclick="printElement('receipt-printable', '${r.receiptNo}')"
+                class="px-5 py-2.5 rounded-xl text-brandBlue-700 hover:bg-brandBlue-50 font-extrabold text-sm transition cursor-pointer"
+              >
+                Print (A4)
+              </button>
+              <button
+                onclick="state.activeReceipt = null; render();"
+                class="px-6 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white font-extrabold text-sm shadow-md shadow-brandOrange-500/25 transition cursor-pointer"
+              >
+                New sale
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderScannerModal() {
+      if (!state.scannerOpen) return '';
+      return `
+        <div class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
+          <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-base font-extrabold text-slate-900">${state.scannerTarget === 'inventory' ? 'Inventory Barcode Scanner' : 'Checkout Barcode & QR Scanner'}</h3>
+                <p id="scanner-status-text" class="text-xs text-slate-500">${state.scannerStatus}</p>
+              </div>
+              <button onclick="closeBarcodeScanner()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">✕</button>
+            </div>
+
+            <div class="scanner-rect-frame">
+              <div id="qr-reader" class="w-full h-full"></div>
+              <div class="scanner-corner tl"></div>
+              <div class="scanner-corner tr"></div>
+              <div class="scanner-corner bl"></div>
+              <div class="scanner-corner br"></div>
+              <div class="scanner-laser-ray"></div>
+            </div>
+
+            <form onsubmit="event.preventDefault(); const val = document.getElementById('manual-scan-input').value; closeBarcodeScanner(); handleScannedCode(val);" class="flex gap-2">
+              <input
+                id="manual-scan-input"
+                type="text"
+                placeholder="Or scan with handheld USB scanner / type SKU..."
+                autofocus
+                class="flex-1 px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs"
+              />
+              <button type="submit" class="px-4 py-2 rounded-xl bg-brandOrange-500 text-white text-xs font-extrabold cursor-pointer">
+                ${state.scannerTarget === 'inventory' ? 'Use SKU' : 'Add'}
+              </button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      const root = document.getElementById('app');
+
+      if (!state.isAuthenticated) {
+        root.innerHTML = renderLoginScreen();
+        return;
+      }
+
+      let activeContent = '';
+      switch (state.activeTab) {
+        case 'checkout': activeContent = renderCheckoutView(); break;
+        case 'inventory': activeContent = renderInventoryView(); break;
+        case 'debts': activeContent = renderDebtsView(); break;
+        case 'sales': activeContent = renderSalesHistoryView(); break;
+        case 'daily': activeContent = renderDailyRecordsView(); break;
+        case 'reports': activeContent = renderReportsView(); break;
+        case 'documents': activeContent = renderDocumentsView(); break;
+        case 'settings': activeContent = renderSettingsView(); break;
+        default: activeContent = renderCheckoutView();
+      }
+
+      root.innerHTML = `
+        <div class="min-h-screen flex flex-col lg:flex-row bg-slate-100 overflow-x-hidden">
+          ${renderSidebar()}
+          <main class="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 overflow-y-auto">
+            ${activeContent}
+          </main>
+        </div>
+
+        ${state.scannerOpen ? renderScannerModal() : ''}
+        ${state.activeReceipt ? renderReceiptModal() : ''}
+
+        ${state.toast ? `
+          <div class="fixed bottom-5 right-5 z-50 px-5 py-3 rounded-xl shadow-lg text-white text-xs font-bold flex items-center gap-2 no-print ${
+            state.toast.type === 'error' ? 'bg-red-600' : 'bg-brandBlue-700'
+          }">
+            <span>${state.toast.message}</span>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
