@@ -2487,16 +2487,7 @@
             </nav>
           </div>
 
-          <div class="p-4 m-3 rounded-2xl bg-black/15 border border-white/10 space-y-3">
-            <div class="text-[11px] font-mono text-blue-200 flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span class="live-clock-text">${state.liveClock}</span>
-            </div>
-            <div class="text-xs text-blue-100">
-              Signed in as <span class="font-bold text-white">${state.username || 'Admin'}</span>
-            </div>
-
-          </div>
+          <!-- Account, logout and live timestamp are displayed together in the main toolbar. -->
         </aside>
       `;
     }
@@ -4723,9 +4714,13 @@
         <div class="min-h-screen flex flex-col lg:flex-row bg-slate-100 overflow-x-hidden">
           ${renderSidebar()}
           <main class="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 overflow-y-auto">
-            <div class="hidden lg:flex items-center justify-between gap-3 mb-5 px-4 py-3 bg-white rounded-2xl border border-slate-200 shadow-xs no-print">
-              <div class="text-xs text-slate-500">Signed in as <strong class="text-slate-800">${state.username || 'Admin'}</strong> <span class="mx-2">·</span><span class="live-clock-text font-mono">${state.liveClock}</span></div>
-              <button type="button" onclick="handleLogout()" class="px-4 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold">Logout</button>
+            <div class="hidden lg:flex items-center justify-end flex-wrap gap-3 mb-5 px-4 py-3 bg-white rounded-2xl border border-slate-200 shadow-xs no-print">
+              <button type="button" onclick="handleLogout()" class="px-4 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold order-1">Logout</button>
+              <div class="flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500 order-2">
+                <span class="live-clock-text font-mono tabular-nums">${state.liveClock}</span>
+                <span class="hidden sm:inline text-slate-300">|</span>
+                <span>Signed in as <strong class="text-slate-800">${state.username || 'Admin'}</strong></span>
+              </div>
             </div>
             ${activeContent}
           </main>
