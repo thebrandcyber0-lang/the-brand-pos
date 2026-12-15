@@ -1162,7 +1162,7 @@
     function handleScannedCode(rawCode) {
       const cleaned = String(rawCode || '').trim();
       if (!cleaned) return;
-      state.lastScannedCode = cleaned.toUpperCase();
+      state.lastScannedCode = cleaned;
 
       if (state.scannerTarget === 'inventory') {
         setTimeout(() => {
@@ -1170,12 +1170,12 @@
           const skuInput = document.getElementById('inv-sku');
           const targetInput = barcodeInput || skuInput;
           if (targetInput) {
-            targetInput.value = cleaned.toUpperCase();
+            targetInput.value = cleaned;
             targetInput.focus();
           }
           const capturedLabel = document.getElementById('inventory-captured-barcode');
-          if (capturedLabel) capturedLabel.textContent = `Captured barcode: ${cleaned.toUpperCase()}`;
-          showToast(`Scanned barcode: ${cleaned.toUpperCase()}`);
+          if (capturedLabel) capturedLabel.textContent = `Captured barcode: ${cleaned}`;
+          showToast(`Scanned barcode: ${cleaned}`);
         }, 60);
         return;
       }
@@ -1507,7 +1507,7 @@
       e.preventDefault();
       const name = document.getElementById('inv-name').value.trim();
       const sku = document.getElementById('inv-sku').value.trim().toUpperCase();
-      const barcode = document.getElementById('inv-barcode').value.trim().toUpperCase();
+      const barcode = document.getElementById('inv-barcode').value.trim();
       const category = document.getElementById('inv-category').value;
       const specification = document.getElementById('inv-specification').value.trim();
       const unit = document.getElementById('inv-unit').value || 'piece';
@@ -1550,7 +1550,7 @@
       } else {
         const newItem = {
           id: 'item_' + Date.now(),
-          sku: sku || 'SKU-' + Math.floor(100000 + Math.random() * 900000),
+          sku,
           barcode,
           name,
           category,
@@ -2699,7 +2699,7 @@
                         </div>
                       `}
                       <h3 class="mt-3 font-extrabold text-slate-900 text-sm leading-snug">${item.name}</h3>
-                      <p class="text-[11px] text-slate-400 font-mono mt-0.5">${item.sku} · ${item.unit}</p>
+                      <p class="text-[11px] text-slate-400 font-mono mt-0.5">${item.barcode || item.sku || 'No barcode'} · ${item.unit}</p>
                       <div class="mt-2 flex items-baseline justify-between">
                         <span class="text-base font-extrabold text-brandBlue-700 font-mono">KES ${formatKES(item.sellPrice)}</span>
                         <span class="text-[11px] font-semibold ${
@@ -2879,7 +2879,7 @@
     function renderInventoryView() {
       const q = state.invSearch.toLowerCase();
       const items = state.inventory.filter(i =>
-        i.name.toLowerCase().includes(q) || (i.sku && i.sku.toLowerCase().includes(q)) || i.category.toLowerCase().includes(q)
+        i.name.toLowerCase().includes(q) || (i.barcode && i.barcode.toLowerCase().includes(q)) || (i.sku && i.sku.toLowerCase().includes(q)) || i.category.toLowerCase().includes(q)
       );
 
       const lowStockCount = state.inventory.filter(i => i.trackStock && i.stock <= (Number(i.lowStockAlert) || 10)).length;
@@ -2965,7 +2965,7 @@
                           : `<div class="w-10 h-10 rounded-lg ${item.badgeColor || 'bg-brandBlue-600'} text-white text-[10px] font-extrabold flex items-center justify-center">${item.name.slice(0, 3).toUpperCase()}</div>`
                         }
                       </td>
-                      <td class="py-3 px-4 font-mono text-xs text-slate-500">${item.sku}</td>
+                      <td class="py-3 px-4 font-mono text-xs text-slate-500">${item.barcode || item.sku || '—'}</td>
                       <td class="py-3 px-4 font-bold text-slate-900">${item.name}</td>
                       <td class="py-3 px-4 text-xs text-slate-600">${item.category}</td>
                       <td class="py-3 px-4 text-right font-mono text-xs text-slate-500">${formatKES(item.buyPrice)}</td>
@@ -3041,13 +3041,13 @@
                     <input id="inv-pack-detail" type="text" value="${state.editingItem ? (state.editingItem.packDetail || '') : ''}" placeholder="e.g. 10 pieces per pack" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                   </div>
                   <div>
-                    <label for="inv-sku" class="block text-xs font-bold text-slate-700 mb-1">SKU</label>
-                    <input id="inv-sku" type="text" value="${state.editingItem ? (state.editingItem.sku || '') : ''}" placeholder="Enter SKU" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                    <label for="inv-sku" class="block text-xs font-bold text-slate-700 mb-1">Internal SKU (optional)</label>
+                    <input id="inv-sku" type="text" value="${state.editingItem ? (state.editingItem.sku || '') : ''}" placeholder="Optional internal reference" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
                   </div>
                   <div>
-                    <label for="inv-barcode" class="block text-xs font-bold text-slate-700 mb-1">Barcode / QR value</label>
+                    <label for="inv-barcode" class="block text-xs font-bold text-slate-700 mb-1">Product barcode / QR (used at checkout)</label>
                     <div class="flex gap-1.5">
-                      <input id="inv-barcode" type="text" value="${state.editingItem ? (state.editingItem.barcode || '') : ''}" placeholder="Scan or enter barcode / QR" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                      <input id="inv-barcode" type="text" value="${state.editingItem ? (state.editingItem.barcode || '') : ''}" placeholder="Scan barcode — captured value stays editable" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
                       <button type="button" onclick="openBarcodeScanner('inventory')" title="Scan barcode" class="px-3 py-2 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer">Scan</button>
                     </div>
                     <p id="inventory-captured-barcode" class="mt-1 text-[11px] text-emerald-700">${state.lastScannedCode ? `Captured barcode: ${state.lastScannedCode}` : ''}</p>
