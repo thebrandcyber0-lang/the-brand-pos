@@ -128,8 +128,8 @@
     .scanner-rect-frame {
       position: relative;
       width: 100%;
-      max-width: 360px;
-      height: 170px;
+      max-width: 520px;
+      height: 250px;
       margin: 0 auto;
       border-radius: 14px;
       overflow: hidden;
@@ -976,56 +976,123 @@
     let html5BarcodeInstance = null;
     let nativeBarcodeStream = null;
     let nativeBarcodeFrame = 0;
+    let barcodeDetectionBusy = false;
+    let barcodeLastValue = '';
+    let barcodeLastAt = 0;
+    let barcodeZoom = 1;
+
+    function setScannerStatus(message) {
+      state.scannerStatus = message;
+      const status = document.getElementById('scanner-status-text');
+      if (status) status.textContent = message;
+    }
+
+    function acceptedBarcodeFormats() {
+      if (typeof BarcodeDetector === 'undefined' || !BarcodeDetector.getSupportedFormats) return undefined;
+      return BarcodeDetector.getSupportedFormats().catch(() => undefined);
+    }
+
+    async function tuneBarcodeVideo(video) {
+      try {
+        const track = video?.srcObject?.getVideoTracks?.()[0];
+        if (!track) return;
+        const caps = track.getCapabilities ? track.getCapabilities() : {};
+        const advanced = {};
+        if (caps.focusMode?.includes('continuous')) advanced.focusMode = 'continuous';
+        if (caps.exposureMode?.includes('continuous')) advanced.exposureMode = 'continuous';
+        if (caps.whiteBalanceMode?.includes('continuous')) advanced.whiteBalanceMode = 'continuous';
+        if (caps.zoom) {
+          const targetZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1.5));
+          advanced.zoom = targetZoom;
+          barcodeZoom = targetZoom;
+        }
+        if (Object.keys(advanced).length) await track.applyConstraints({ advanced: [advanced] });
+      } catch (_) {}
+    }
+
+    async function adjustBarcodeZoom(direction) {
+      const video = document.querySelector('#barcode-reader video');
+      const track = video?.srcObject?.getVideoTracks?.()[0] || nativeBarcodeStream?.getVideoTracks?.()[0];
+      if (!track?.getCapabilities || !track?.applyConstraints) {
+        showToast('Camera zoom is not supported on this device.', 'error');
+        return;
+      }
+      const range = track.getCapabilities().zoom;
+      if (!range) {
+        showToast('Optical/digital camera zoom is unavailable on this device.', 'error');
+        return;
+      }
+      barcodeZoom = Math.max(range.min, Math.min(range.max, barcodeZoom + direction * Math.max(0.5, (range.max - range.min) / 5)));
+      try {
+        await track.applyConstraints({ advanced: [{ zoom: barcodeZoom }] });
+        setScannerStatus(`Camera zoom ${barcodeZoom.toFixed(1)}×. Move closer if the barcode is still too small.`);
+      } catch (_) { showToast('Could not change camera zoom.', 'error'); }
+    }
 
     async function startNativeBarcodeDetector() {
       try {
         const video = document.createElement('video');
         video.setAttribute('playsinline', '');
+        video.setAttribute('autoplay', '');
         video.muted = true;
         video.autoplay = true;
+        video.playsInline = true;
         const reader = document.getElementById('barcode-reader');
-        if (reader) { reader.innerHTML = ''; video.className = 'w-full h-full object-cover'; reader.appendChild(video); }
-        nativeBarcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        if (reader) { reader.innerHTML = ''; video.className = 'w-full h-full object-contain'; reader.appendChild(video); }
+        nativeBarcodeStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 },
+            focusMode: 'continuous'
+          }
+        });
         video.srcObject = nativeBarcodeStream;
         await video.play();
-        const detector = new BarcodeDetector();
+        await tuneBarcodeVideo(video);
+        const formats = await acceptedBarcodeFormats();
+        const detector = new BarcodeDetector(formats?.length ? { formats } : undefined);
         const scanFrame = async () => {
-          if (!state.scannerOpen) return;
-          try {
-            const codes = await detector.detect(video);
-            if (codes.length && codes[0].rawValue) {
-              const value = codes[0].rawValue;
-              closeBarcodeScanner();
-              handleScannedCode(value);
-              return;
-            }
-          } catch (_) {}
-          nativeBarcodeFrame = requestAnimationFrame(scanFrame);
+          if (!state.scannerOpen || !nativeBarcodeStream) return;
+          if (!barcodeDetectionBusy && video.readyState >= 2) {
+            barcodeDetectionBusy = true;
+            try {
+              const codes = await detector.detect(video);
+              const hit = codes.find(item => item.rawValue);
+              if (hit?.rawValue) {
+                const value = hit.rawValue;
+                closeBarcodeScanner();
+                handleScannedCode(value);
+                return;
+              }
+            } catch (_) {} finally { barcodeDetectionBusy = false; }
+          }
+          if (state.scannerOpen) nativeBarcodeFrame = requestAnimationFrame(scanFrame);
         };
-        state.scannerStatus = 'BarcodeDetector active. Align barcode inside camera view.';
-        const status = document.getElementById('scanner-status-text'); if (status) status.textContent = state.scannerStatus;
+        setScannerStatus('Scanning continuously. Hold the barcode steady and use Zoom + if it looks small.');
         scanFrame();
       } catch (_) {
-        state.scannerStatus = 'Camera permission unavailable. Use USB scanner or type barcode below.';
-        const status = document.getElementById('scanner-status-text'); if (status) status.textContent = state.scannerStatus;
+        setScannerStatus('Camera could not start. Allow camera access or use a USB scanner / manual entry.');
       }
     }
 
     function openBarcodeScanner(target = 'checkout') {
       state.scannerTarget = target;
       state.scannerOpen = true;
-      state.scannerStatus = 'Starting barcode camera...';
+      state.scannerStatus = 'Starting high-resolution camera...';
+      barcodeLastValue = '';
+      barcodeLastAt = 0;
+      barcodeZoom = 1;
       render();
 
-      setTimeout(() => {
+      setTimeout(async () => {
+        if (!state.scannerOpen) return;
         if (typeof Html5Qrcode === 'undefined') {
           if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) {
             startNativeBarcodeDetector();
             return;
           }
-          state.scannerStatus = 'Camera scanner unavailable. Scan with handheld barcode scanner or type code below.';
-          const statusEl = document.getElementById('scanner-status-text');
-          if (statusEl) statusEl.textContent = state.scannerStatus;
+          setScannerStatus('Camera scanning is unavailable in this browser. Use a USB scanner or type the barcode.');
           return;
         }
 
@@ -1039,49 +1106,54 @@
               Html5QrcodeSupportedFormats.EAN_8,
               Html5QrcodeSupportedFormats.UPC_A,
               Html5QrcodeSupportedFormats.UPC_E,
-              Html5QrcodeSupportedFormats.ITF
-            ]
-          : undefined;
+              Html5QrcodeSupportedFormats.ITF,
+              Html5QrcodeSupportedFormats.QR_CODE
+            ] : undefined;
 
         try {
           html5BarcodeInstance = new Html5Qrcode(
             'barcode-reader',
-            barcodeFormats ? { formatsToSupport: barcodeFormats, verbose: false } : false
+            { ...(barcodeFormats ? { formatsToSupport: barcodeFormats } : {}), verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } }
           );
-          html5BarcodeInstance.start(
+          await html5BarcodeInstance.start(
             { facingMode: 'environment' },
-            { fps: 12, qrbox: { width: 300, height: 115 } },
+            {
+              fps: 20,
+              aspectRatio: 1.777,
+              disableFlip: false,
+              videoConstraints: {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 }
+              }
+            },
             (decodedText) => {
+              const now = Date.now();
+              if (!decodedText || (decodedText === barcodeLastValue && now - barcodeLastAt < 1500)) return;
+              barcodeLastValue = decodedText;
+              barcodeLastAt = now;
               closeBarcodeScanner();
               handleScannedCode(decodedText);
             },
             () => {}
-          ).then(() => {
-            state.scannerStatus = 'Align product barcode inside the rectangular frame.';
-            const statusEl = document.getElementById('scanner-status-text');
-            if (statusEl) statusEl.textContent = state.scannerStatus;
-          }).catch(() => {
-            state.scannerStatus = 'Camera unavailable. Use USB barcode scanner or enter barcode below.';
-            const statusEl = document.getElementById('scanner-status-text');
-            if (statusEl) statusEl.textContent = state.scannerStatus;
-          });
-        } catch (err) {
-          state.scannerStatus = 'Unable to start camera. Use USB barcode scanner or enter barcode below.';
+          );
+          const video = document.querySelector('#barcode-reader video');
+          if (video) await tuneBarcodeVideo(video);
+          setScannerStatus('Scanning the full camera view. Keep the barcode steady; use Zoom + for distant labels.');
+        } catch (_) {
+          setScannerStatus('Camera unavailable or permission denied. Allow camera access, or use a USB scanner / manual entry.');
         }
-      }, 120);
+      }, 180);
     }
 
     function closeBarcodeScanner() {
       if (nativeBarcodeFrame) cancelAnimationFrame(nativeBarcodeFrame);
       nativeBarcodeFrame = 0;
+      barcodeDetectionBusy = false;
       if (nativeBarcodeStream) { nativeBarcodeStream.getTracks().forEach(track => track.stop()); nativeBarcodeStream = null; }
       if (html5BarcodeInstance) {
-        html5BarcodeInstance.stop().then(() => {
-          try { html5BarcodeInstance.clear(); } catch (e) {}
-          html5BarcodeInstance = null;
-        }).catch(() => {
-          html5BarcodeInstance = null;
-        });
+        const instance = html5BarcodeInstance;
+        html5BarcodeInstance = null;
+        instance.stop().then(() => { try { instance.clear(); } catch (_) {} }).catch(() => {});
       }
       state.scannerOpen = false;
       render();
@@ -4700,7 +4772,7 @@
       if (!state.scannerOpen) return '';
       return `
         <div class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
-          <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-200 space-y-4">
+          <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-5 border border-slate-200 space-y-4">
             <div class="flex items-center justify-between">
               <div>
                 <h3 class="text-base font-extrabold text-slate-900">${state.scannerTarget === 'inventory' ? 'Inventory Barcode Scanner' : 'Checkout Barcode Scanner'}</h3>
@@ -4716,6 +4788,13 @@
               <div class="scanner-corner bl"></div>
               <div class="scanner-corner br"></div>
               <div class="scanner-laser-ray"></div>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-xs text-slate-500">
+              <span>Full-frame scan · Auto-focus · Supported camera zoom</span>
+              <span class="flex gap-2">
+                <button type="button" onclick="adjustBarcodeZoom(-1)" class="px-3 py-1.5 rounded-lg border border-slate-300 font-bold hover:bg-slate-50">− Zoom</button>
+                <button type="button" onclick="adjustBarcodeZoom(1)" class="px-3 py-1.5 rounded-lg border border-slate-300 font-bold hover:bg-slate-50">Zoom +</button>
+              </span>
             </div>
 
             <form onsubmit="event.preventDefault(); const val = document.getElementById('manual-scan-input').value; closeBarcodeScanner(); handleScannedCode(val);" class="flex gap-2">
