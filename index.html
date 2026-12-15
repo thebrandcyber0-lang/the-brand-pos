@@ -240,6 +240,7 @@
       }
     }
   </style>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
@@ -286,6 +287,17 @@
       isSyncing: false,
       lastSyncedAt: ''
     };
+
+    // Configure these two values from Supabase: Project Settings > API.
+    // Keep the anon/public key only; never place a service-role key in this browser file.
+    const SUPABASE_CONFIG = { url: 'https://YOUR_PROJECT.supabase.co', anonKey: 'YOUR_SUPABASE_ANON_KEY' };
+    let supabaseClient = null;
+    function getSupabaseClient() {
+      if (supabaseClient) return supabaseClient;
+      if (!window.supabase || SUPABASE_CONFIG.url.includes('YOUR_PROJECT') || SUPABASE_CONFIG.anonKey.includes('YOUR_')) return null;
+      supabaseClient = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
+      return supabaseClient;
+    }
 
     const BUSINESS_INFO = {
       name: "The Brand Cyber & Stationery",
@@ -340,6 +352,8 @@
       cashTendered: '',
       checkoutCustomerName: '',
       checkoutCustomerPhone: '',
+      checkoutDueDate: '',
+      lastScannedCode: '',
       activeReceipt: null,
 
       // Inventory UI State
@@ -356,6 +370,7 @@
       editDebtModalId: null,
       editDebtCustomerName: '',
       editDebtPhone: '',
+      editDebtDueDate: '',
       editDebtItems: [],
       editDebtSelectedInvId: '',
       editDebtSelectedInvQty: 1,
@@ -695,10 +710,8 @@
           state.username = savedUser || 'Admin';
         }
 
-        const savedTab = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-        if (savedTab) {
-          state.activeTab = savedTab;
-        }
+        state.activeTab = 'checkout';
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
 
         const savedInv = localStorage.getItem(STORAGE_KEYS.INVENTORY);
         state.inventory = savedInv ? JSON.parse(savedInv) : [];
@@ -731,6 +744,21 @@
         console.error('Initialization error:', err);
       }
 
+      const authClient = getSupabaseClient();
+      if (authClient) {
+        authClient.auth.onAuthStateChange((event) => {
+          if (event === 'PASSWORD_RECOVERY') {
+            state.forgotPasswordModalOpen = true;
+            state.resetEmailStatus = 'Recovery link verified. Enter your new password below.';
+            render();
+          }
+        });
+        if (new URLSearchParams(window.location.search).has('password-recovery')) {
+          state.forgotPasswordModalOpen = true;
+          state.resetEmailStatus = 'If your recovery link is valid, enter your new password below.';
+        }
+      }
+
       updateLiveClocks();
       setInterval(() => {
         updateLiveClocks();
@@ -744,9 +772,9 @@
         checkFridayAutomatedSMS(false);
       }, 650);
 
-      if (typeof pullSyncFromCloud === 'function') {
-        pullSyncFromCloud(false);
-      }
+      if (typeof pullSyncFromCloud === 'function') pullSyncFromCloud(false);
+      window.addEventListener('online', () => { pullSyncFromCloud(false); pushSyncToCloud(true); });
+      setInterval(() => { if (navigator.onLine && !CLOUD_SYNC.isSyncing) pullSyncFromCloud(false); }, 120000);
     }
 
     function saveData(shouldPush = true) {
@@ -778,7 +806,6 @@
     function setActiveTab(tabId) {
       state.activeTab = tabId;
       state.mobileNavOpen = false;
-      localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, tabId);
       render();
     }
 
@@ -812,91 +839,48 @@
       }
     }
 
-    async function sendPasswordResetEmail(code) {
-      const targetEmail = BUSINESS_INFO.email;
-      try {
-        const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-          },
-          body: JSON.stringify({
-            _subject: `${BUSINESS_INFO.shortName} POS - Password Reset Code`,
-            _template: 'box',
-            system: `${BUSINESS_INFO.name} POS`,
-            reset_verification_code: code,
-            valid_for: '15 minutes',
-            requested_at: getNowFormatted().full
-          })
-        });
-        if (!res.ok) return false;
-        const data = await res.json().catch(() => ({}));
-        return data.success !== false;
-      } catch (_) {
-        return false;
-      }
-    }
-
     async function openForgotPasswordModal() {
-      const code = String(Math.floor(100000 + Math.random() * 900000));
-      state.resetCodeDigest = await hashPassword(code);
-      state.resetCodeExpiresAt = Date.now() + 15 * 60 * 1000;
       state.resetError = '';
-      state.sendingResetEmail = true;
-      state.resetEmailStatus = `Sending verification code to ${BUSINESS_INFO.email}...`;
       state.forgotPasswordModalOpen = true;
+      state.sendingResetEmail = true;
+      state.resetEmailStatus = 'Connecting to Supabase Auth...';
       render();
-
-      const delivered = await sendPasswordResetEmail(code);
-      state.sendingResetEmail = false;
-      if (delivered) {
-        state.resetEmailStatus = `Reset code sent to ${BUSINESS_INFO.email}. Check your inbox (or Spam/Junk folder on first setup).`;
-      } else {
-        state.resetEmailStatus = `Reset request dispatched for ${BUSINESS_INFO.email}. If this is your first time using FormSubmit on this domain, check ${BUSINESS_INFO.email} to activate delivery.`;
+      const client = getSupabaseClient();
+      if (!client) {
+        state.sendingResetEmail = false;
+        state.resetEmailStatus = 'Supabase is not configured. Add your project URL and anon key in SUPABASE_CONFIG. Offline Quick Access is available only when the device is offline.';
+        render();
+        return;
       }
+      try {
+        const redirectTo = window.location.origin + window.location.pathname + '?password-recovery=1';
+        const { error } = await client.auth.resetPasswordForEmail(BUSINESS_INFO.email, { redirectTo });
+        if (error) throw error;
+        state.resetEmailStatus = `Password recovery link sent to ${BUSINESS_INFO.email}. Open the link on this device to choose a new password.`;
+      } catch (err) { state.resetError = err.message || 'Could not send the Supabase recovery email.'; }
+      state.sendingResetEmail = false;
       render();
     }
 
     async function handleResetPasswordConfirm(e) {
       e.preventDefault();
-      const enteredCode = document.getElementById('reset-code-input').value.trim();
       const newPass = document.getElementById('reset-new-pass').value;
       const confirmPass = document.getElementById('reset-confirm-pass').value;
-
-      if (!state.resetCodeDigest || Date.now() > state.resetCodeExpiresAt) {
-        state.resetError = 'Reset code expired. Click "Resend Code to Email" to get a fresh code.';
-        render();
-        return;
+      if (newPass.length < 6) { state.resetError = 'Password must be at least 6 characters.'; render(); return; }
+      if (newPass !== confirmPass) { state.resetError = 'Passwords do not match.'; render(); return; }
+      const client = getSupabaseClient();
+      if (navigator.onLine && client) {
+        try {
+          const { error } = await client.auth.updateUser({ password: newPass });
+          if (error) throw error;
+        } catch (err) { state.resetError = err.message || 'Password update failed. Open the recovery email link first.'; render(); return; }
+      } else if (navigator.onLine && !client) {
+        state.resetError = 'Configure Supabase before using email password recovery. Offline Quick Access works only without an internet connection.'; render(); return;
       }
-
-      const enteredDigest = await hashPassword(enteredCode);
-      if (enteredDigest !== state.resetCodeDigest) {
-        state.resetError = 'Invalid verification code. Check your email inbox and try again.';
-        render();
-        return;
-      }
-      if (newPass.length < 4) {
-        state.resetError = 'New password must be at least 4 characters.';
-        render();
-        return;
-      }
-      if (newPass !== confirmPass) {
-        state.resetError = 'Passwords do not match.';
-        render();
-        return;
-      }
-
       const newHash = await hashPassword(newPass);
       localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
-      state.forgotPasswordModalOpen = false;
-      state.resetCodeDigest = '';
-      state.resetCodeExpiresAt = 0;
-      state.resetEmailStatus = '';
-      state.resetError = '';
-      state.loginError = '';
-      render();
-      showToast('Password reset complete. Sign in with your new password.');
+      state.forgotPasswordModalOpen = false; state.resetEmailStatus = ''; state.resetError = ''; state.loginError = '';
+      render(); showToast(navigator.onLine ? 'Supabase password updated. Sign in with your new password.' : 'Offline Quick Access password updated on this device.');
     }
 
     function handleLogout() {
@@ -990,6 +974,42 @@
     // 6. RECTANGULAR BARCODE SCANNER & CHECKOUT CART LOGIC
     // =========================================================================
     let html5BarcodeInstance = null;
+    let nativeBarcodeStream = null;
+    let nativeBarcodeFrame = 0;
+
+    async function startNativeBarcodeDetector() {
+      try {
+        const video = document.createElement('video');
+        video.setAttribute('playsinline', '');
+        video.muted = true;
+        video.autoplay = true;
+        const reader = document.getElementById('barcode-reader');
+        if (reader) { reader.innerHTML = ''; video.className = 'w-full h-full object-cover'; reader.appendChild(video); }
+        nativeBarcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = nativeBarcodeStream;
+        await video.play();
+        const detector = new BarcodeDetector();
+        const scanFrame = async () => {
+          if (!state.scannerOpen) return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length && codes[0].rawValue) {
+              const value = codes[0].rawValue;
+              closeBarcodeScanner();
+              handleScannedCode(value);
+              return;
+            }
+          } catch (_) {}
+          nativeBarcodeFrame = requestAnimationFrame(scanFrame);
+        };
+        state.scannerStatus = 'BarcodeDetector active. Align barcode inside camera view.';
+        const status = document.getElementById('scanner-status-text'); if (status) status.textContent = state.scannerStatus;
+        scanFrame();
+      } catch (_) {
+        state.scannerStatus = 'Camera permission unavailable. Use USB scanner or type barcode below.';
+        const status = document.getElementById('scanner-status-text'); if (status) status.textContent = state.scannerStatus;
+      }
+    }
 
     function openBarcodeScanner(target = 'checkout') {
       state.scannerTarget = target;
@@ -999,6 +1019,10 @@
 
       setTimeout(() => {
         if (typeof Html5Qrcode === 'undefined') {
+          if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) {
+            startNativeBarcodeDetector();
+            return;
+          }
           state.scannerStatus = 'Camera scanner unavailable. Scan with handheld barcode scanner or type code below.';
           const statusEl = document.getElementById('scanner-status-text');
           if (statusEl) statusEl.textContent = state.scannerStatus;
@@ -1048,6 +1072,9 @@
     }
 
     function closeBarcodeScanner() {
+      if (nativeBarcodeFrame) cancelAnimationFrame(nativeBarcodeFrame);
+      nativeBarcodeFrame = 0;
+      if (nativeBarcodeStream) { nativeBarcodeStream.getTracks().forEach(track => track.stop()); nativeBarcodeStream = null; }
       if (html5BarcodeInstance) {
         html5BarcodeInstance.stop().then(() => {
           try { html5BarcodeInstance.clear(); } catch (e) {}
@@ -1063,6 +1090,7 @@
     function handleScannedCode(rawCode) {
       const cleaned = String(rawCode || '').trim();
       if (!cleaned) return;
+      state.lastScannedCode = cleaned.toUpperCase();
 
       if (state.scannerTarget === 'inventory') {
         setTimeout(() => {
@@ -1071,6 +1099,8 @@
             skuInput.value = cleaned.toUpperCase();
             skuInput.focus();
           }
+          const capturedLabel = document.getElementById('inventory-captured-barcode');
+          if (capturedLabel) capturedLabel.textContent = `Captured barcode: ${cleaned.toUpperCase()}`;
           showToast(`Scanned barcode: ${cleaned.toUpperCase()}`);
         }, 60);
         return;
@@ -1180,9 +1210,18 @@
 
       const resolvedName = (state.checkoutCustomerName || '').trim();
       const resolvedPhone = (state.checkoutCustomerPhone || '').trim();
+      const resolvedDueDate = state.checkoutDueDate || '';
 
       if (state.paymentMethod === 'Debt' && !resolvedName) {
         showToast('Please enter the customer name for credit/debt sales.', 'error');
+        return;
+      }
+      if (state.paymentMethod === 'Debt' && !normalizeKenyanPhone(resolvedPhone)) {
+        showToast('Enter a valid Kenyan customer phone number for debt reminders.', 'error');
+        return;
+      }
+      if (state.paymentMethod === 'Debt' && !resolvedDueDate) {
+        showToast('Select a due date for the credit sale.', 'error');
         return;
       }
 
@@ -1249,6 +1288,7 @@
             ? `${existingDebt.itemsSummary}; ${itemsSummary}`
             : itemsSummary;
           if (resolvedPhone && !existingDebt.phone) existingDebt.phone = resolvedPhone;
+          if (resolvedDueDate) existingDebt.dueDate = resolvedDueDate;
           if (!existingDebt.ledger) existingDebt.ledger = [];
           existingDebt.ledger.push({
             id: 'ldg_' + Date.now(),
@@ -1269,6 +1309,7 @@
             time: now.time,
             customerName: resolvedName,
             phone: resolvedPhone,
+            dueDate: resolvedDueDate,
             items: structuredItems,
             itemsSummary,
             totalOwed: subtotal,
@@ -1299,6 +1340,7 @@
       state.cashTendered = '';
       state.checkoutCustomerName = '';
       state.checkoutCustomerPhone = '';
+      state.checkoutDueDate = '';
       render();
       showToast(state.paymentMethod === 'Debt'
         ? `Credit sale added to Debt Management for ${resolvedName}!`
@@ -1457,13 +1499,36 @@
     // =========================================================================
     function formatKenyanPhoneForWhatsApp(rawPhone) {
       if (!rawPhone) return '';
-      let digits = String(rawPhone).replace(/\D/g, '');
+      let digits = normalizeKenyanPhone(rawPhone);
+      if (!digits) return '';
       if (digits.startsWith('0') && digits.length === 10) {
         digits = '254' + digits.slice(1);
       } else if ((digits.startsWith('7') || digits.startsWith('1')) && digits.length === 9) {
         digits = '254' + digits;
       }
       return digits;
+    }
+
+    function normalizeKenyanPhone(rawPhone) {
+      let digits = String(rawPhone || '').replace(/\D/g, '');
+      if (digits.startsWith('0') && digits.length === 10) digits = '254' + digits.slice(1);
+      else if ((digits.startsWith('7') || digits.startsWith('1')) && digits.length === 9) digits = '254' + digits;
+      else if (digits.startsWith('254') && digits.length === 12) return digits;
+      return /^254[71]\d{8}$/.test(digits) ? digits : '';
+    }
+
+    function buildDebtStatementText(debt) {
+      const lines = getDebtLineItems(debt).map(it => `• ${Number(it.qty)||1} x ${it.name}: KES ${formatKES(it.total || ((Number(it.qty)||1)*(Number(it.price)||0)))}`);
+      return `${BUSINESS_INFO.name}\nDear ${debt.customerName},\nThis is a friendly reminder of your outstanding balance.\n${lines.join('\n')}\nTotal credit: KES ${formatKES(debt.totalOwed)}\nPaid: KES ${formatKES(debt.amountPaid)}\nBalance due: KES ${formatKES(debt.balance)}\nDue date: ${debt.dueDate || 'Please contact us'}\nThank you.`;
+    }
+
+    function sendDebtReminder(debtId, channel) {
+      const debt = state.debts.find(d => d.id === debtId); if (!debt) return;
+      const phone = normalizeKenyanPhone(debt.phone);
+      if (!phone) { showToast('Enter a valid Kenyan mobile number (07..., 01... or +254...).', 'error'); return; }
+      const message = buildDebtStatementText(debt);
+      if (channel === 'whatsapp') window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+      else window.location.href = `sms:+${phone}?body=${encodeURIComponent(message)}`;
     }
 
     function getDebtLineItems(debt) {
@@ -1950,12 +2015,13 @@
       e.preventDefault();
       const name = document.getElementById('new-debt-name').value.trim();
       const phone = document.getElementById('new-debt-phone').value.trim();
+      const dueDate = document.getElementById('new-debt-due-date').value;
       const itemName = document.getElementById('new-debt-item-name').value.trim();
       const itemQty = Math.max(1, parseInt(document.getElementById('new-debt-item-qty').value, 10) || 1);
       const itemPrice = parseFloat(document.getElementById('new-debt-item-price').value);
 
-      if (!name || !itemName || isNaN(itemPrice) || itemPrice <= 0) {
-        showToast('Please enter customer name, item, quantity, and price.', 'error');
+      if (!name || !itemName || isNaN(itemPrice) || itemPrice <= 0 || !normalizeKenyanPhone(phone) || !dueDate) {
+        showToast('Enter customer name, valid Kenyan phone number, due date, item, quantity, and price.', 'error');
         return;
       }
 
@@ -1980,6 +2046,7 @@
           ? `${existingDebt.itemsSummary}; ${itemsSummary}`
           : itemsSummary;
         if (phone && !existingDebt.phone) existingDebt.phone = phone;
+        if (dueDate) existingDebt.dueDate = dueDate;
         if (!existingDebt.ledger) existingDebt.ledger = [];
         existingDebt.ledger.push({
           id: 'ldg_' + Date.now(),
@@ -2000,6 +2067,7 @@
           time: now.time,
           customerName: name,
           phone,
+          dueDate,
           items: [lineItem],
           itemsSummary,
           totalOwed: totalAmount,
@@ -2211,6 +2279,15 @@
       `;
     }
 
+    function togglePasswordVisibility(stateKey, inputId) {
+      const input = document.getElementById(inputId);
+      const currentValue = input ? input.value : '';
+      state[stateKey] = !state[stateKey];
+      render();
+      const nextInput = document.getElementById(inputId);
+      if (nextInput) { nextInput.value = currentValue; nextInput.focus(); }
+    }
+
     function renderForgotPasswordModal() {
       if (!state.forgotPasswordModalOpen) return '';
       return `
@@ -2226,28 +2303,16 @@
 
             <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700 space-y-2">
               <p class="font-semibold text-brandBlue-900">${state.resetEmailStatus}</p>
-              <button
-                type="button"
-                onclick="openForgotPasswordModal()"
-                ${state.sendingResetEmail ? 'disabled' : ''}
-                class="text-[11px] font-extrabold text-brandBlue-700 hover:underline disabled:opacity-50 cursor-pointer"
-              >
-                ${state.sendingResetEmail ? 'Sending email...' : 'Resend Code to Email Inbox'}
-              </button>
+              <button type="button" onclick="openForgotPasswordModal()" ${state.sendingResetEmail ? 'disabled' : ''} class="text-[11px] font-extrabold text-brandBlue-700 hover:underline disabled:opacity-50 cursor-pointer">${state.sendingResetEmail ? 'Sending email...' : 'Resend Recovery Email'}</button>
             </div>
-
             <form onsubmit="handleResetPasswordConfirm(event)" class="space-y-3">
               <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">Verification Code from Email Inbox</label>
-                <input id="reset-code-input" type="text" required placeholder="Enter 6-digit code sent to email" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
-              </div>
-              <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">New Password</label>
-                <input id="reset-new-pass" type="password" required placeholder="Enter new password" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                <div class="relative"><input id="reset-new-pass" type="password" required placeholder="Enter new password" class="w-full pr-12 px-3.5 py-2 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showResetNewPassword','reset-new-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
-                <input id="reset-confirm-pass" type="password" required placeholder="Confirm new password" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                <div class="relative"><input id="reset-confirm-pass" type="password" required placeholder="Confirm new password" class="w-full pr-12 px-3.5 py-2 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showResetConfirmPassword','reset-confirm-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
               </div>
 
               ${state.resetError ? `
@@ -2300,7 +2365,7 @@
                   />
                   <button
                     type="button"
-                    onclick="state.showLoginPassword = !state.showLoginPassword; render();"
+                    onclick="togglePasswordVisibility('showLoginPassword', 'login-password')"
                     aria-label="Toggle password visibility"
                     class="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-brandBlue-700 cursor-pointer"
                   >
@@ -2430,31 +2495,7 @@
             <div class="text-xs text-blue-100">
               Signed in as <span class="font-bold text-white">${state.username || 'Admin'}</span>
             </div>
-            <div class="space-y-1.5">
-              <button
-                type="button"
-                onclick="pullSyncFromCloud(true)"
-                ${CLOUD_SYNC.isSyncing ? 'disabled' : ''}
-                class="w-full py-2 px-4 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition cursor-pointer"
-              >
-                <svg class="w-4 h-4 ${CLOUD_SYNC.isSyncing ? 'animate-spin' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
-                </svg>
-                <span>${CLOUD_SYNC.isSyncing ? 'Syncing...' : 'Sync Now'}</span>
-              </button>
-              <div class="text-[10px] font-mono text-blue-200/90 text-center truncate" title="${CLOUD_SYNC.lastSyncedAt ? 'Last synced: ' + CLOUD_SYNC.lastSyncedAt : 'Cloud sync ready'}">
-                ${CLOUD_SYNC.isSyncing ? 'Syncing with Google Sheets...' : (CLOUD_SYNC.lastSyncedAt ? `Synced: ${CLOUD_SYNC.lastSyncedAt}` : 'Cloud sync ready')}
-              </div>
-            </div>
-            <button
-              onclick="handleLogout()"
-              class="w-full py-2.5 px-4 rounded-xl border border-white/25 hover:bg-white/10 text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
-              </svg>
-              <span>Log out</span>
-            </button>
+
           </div>
         </aside>
       `;
@@ -2511,6 +2552,7 @@
                   <span>Barcode</span>
                 </button>
               </div>
+              ${state.lastScannedCode ? `<p class="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">Last captured barcode: <strong>${state.lastScannedCode}</strong></p>` : ''}
               <div class="flex flex-wrap gap-2">
                 ${categories.map(cat => `
                   <button
@@ -2641,13 +2683,15 @@
                 />
                 <input
                   id="checkout-cust-phone"
-                  type="text"
+                  type="tel"
+                  ${state.paymentMethod === 'Debt' ? 'required' : ''}
                   value="${state.checkoutCustomerPhone}"
                   oninput="state.checkoutCustomerPhone = this.value;"
                   placeholder="Phone (e.g. 0712...)"
                   class="w-full px-3 py-2 rounded-xl border ${state.paymentMethod === 'Debt' ? 'border-brandOrange-400 bg-orange-50/40' : 'border-slate-200 bg-slate-50'} text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
                 />
               </div>
+              ${state.paymentMethod === 'Debt' ? `<div><label class="block text-[11px] font-bold text-slate-600 mb-1">Payment Due Date</label><input type="date" required min="${new Date().toISOString().slice(0,10)}" value="${state.checkoutDueDate}" onchange="state.checkoutDueDate = this.value" class="w-full px-3 py-2 rounded-xl border border-orange-200 text-xs" /></div>` : ''}
               <datalist id="existing-debtors-list">
                 ${state.debts.map(d => `<option value="${d.customerName}"></option>`).join('')}
               </datalist>
@@ -2890,6 +2934,7 @@
                         Scan
                       </button>
                     </div>
+                    <p id="inventory-captured-barcode" class="mt-1 text-[11px] text-emerald-700">${state.lastScannedCode ? `Captured barcode: ${state.lastScannedCode}` : ''}</p>
                   </div>
                   <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Category</label>
@@ -3469,6 +3514,7 @@
                             ${isPartial ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800">Partial Paid</span>` : ''}
                           </div>
                           <p class="text-xs font-mono text-slate-500">${d.phone || 'No phone saved'}</p>
+                          <p class="text-[10px] text-slate-400">Due: ${d.dueDate || 'Not set'}</p>
                         </td>
                         <td class="py-3 px-4 text-xs text-slate-700">
                           <div class="space-y-0.5 max-w-xs">
@@ -3507,13 +3553,8 @@
                             >
                               WhatsApp Img
                             </button>
-                            <button
-                              onclick="shareDebtViaSMS('${d.id}')"
-                              title="Send Statement via SMS"
-                              class="px-2.5 py-1.5 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer"
-                            >
-                              SMS
-                            </button>
+                            <button onclick="sendDebtReminder('${d.id}', 'whatsapp')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold cursor-pointer">WhatsApp</button>
+                            <button onclick="sendDebtReminder('${d.id}', 'sms')" class="px-2.5 py-1.5 rounded-lg bg-slate-700 text-white text-[10px] font-extrabold cursor-pointer">SMS</button>
                             ${d.balance > 0 ? `
                               <button
                                 onclick="openDebtPaymentModal('${d.id}')"
@@ -3680,7 +3721,11 @@
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
-                  <input id="new-debt-phone" type="text" placeholder="e.g. 0712 345 678" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <input id="new-debt-phone" type="tel" required placeholder="e.g. 0712 345 678" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Due Date</label>
+                  <input id="new-debt-due-date" type="date" required min="${new Date().toISOString().slice(0,10)}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-700 mb-1">Item / Cyber Service Name *</label>
@@ -4459,15 +4504,15 @@
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label class="block text-xs font-bold text-slate-600 mb-1">Current Password</label>
-                  <input id="set-curr-pass" type="password" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <div class="relative"><input id="set-curr-pass" type="password" required class="w-full pr-11 px-3 py-2 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showSettingsCurrentPassword', 'set-curr-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-600 mb-1">New Password</label>
-                  <input id="set-new-pass" type="password" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <div class="relative"><input id="set-new-pass" type="password" required class="w-full pr-11 px-3 py-2 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showSettingsNewPassword', 'set-new-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-600 mb-1">Confirm New Password</label>
-                  <input id="set-conf-pass" type="password" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <div class="relative"><input id="set-conf-pass" type="password" required class="w-full pr-11 px-3 py-2 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showSettingsConfirmPassword', 'set-conf-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
                 </div>
               </div>
               <button type="submit" class="px-5 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer">
@@ -4678,6 +4723,10 @@
         <div class="min-h-screen flex flex-col lg:flex-row bg-slate-100 overflow-x-hidden">
           ${renderSidebar()}
           <main class="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 overflow-y-auto">
+            <div class="hidden lg:flex items-center justify-between gap-3 mb-5 px-4 py-3 bg-white rounded-2xl border border-slate-200 shadow-xs no-print">
+              <div class="text-xs text-slate-500">Signed in as <strong class="text-slate-800">${state.username || 'Admin'}</strong> <span class="mx-2">·</span><span class="live-clock-text font-mono">${state.liveClock}</span></div>
+              <button type="button" onclick="handleLogout()" class="px-4 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold">Logout</button>
+            </div>
             ${activeContent}
           </main>
         </div>
@@ -4710,6 +4759,15 @@
       `;
     }
 
+    let pageWasHidden = false;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { pageWasHidden = true; return; }
+      if (pageWasHidden && state.isAuthenticated) { state.activeTab = 'checkout'; state.mobileNavOpen = false; localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout'); render(); }
+      pageWasHidden = false;
+    });
+    window.addEventListener('pageshow', () => {
+      if (state.isAuthenticated) { state.activeTab = 'checkout'; localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout'); render(); }
+    });
     window.addEventListener('DOMContentLoaded', initApp);
   </script>
 </body>
