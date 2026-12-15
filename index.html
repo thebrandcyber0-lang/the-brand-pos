@@ -1094,10 +1094,12 @@
 
       if (state.scannerTarget === 'inventory') {
         setTimeout(() => {
+          const barcodeInput = document.getElementById('inv-barcode');
           const skuInput = document.getElementById('inv-sku');
-          if (skuInput) {
-            skuInput.value = cleaned.toUpperCase();
-            skuInput.focus();
+          const targetInput = barcodeInput || skuInput;
+          if (targetInput) {
+            targetInput.value = cleaned.toUpperCase();
+            targetInput.focus();
           }
           const capturedLabel = document.getElementById('inventory-captured-barcode');
           if (capturedLabel) capturedLabel.textContent = `Captured barcode: ${cleaned.toUpperCase()}`;
@@ -1109,6 +1111,7 @@
       const code = cleaned.toLowerCase();
       const matched = state.inventory.find(i =>
         (i.sku && i.sku.toLowerCase() === code) ||
+        (i.barcode && i.barcode.toLowerCase() === code) ||
         i.name.toLowerCase() === code ||
         i.name.toLowerCase().includes(code)
       );
@@ -1350,6 +1353,22 @@
     // =========================================================================
     // 7. INVENTORY MANAGEMENT LOGIC (WITH IMAGE UPLOAD & BARCODE SCANNER)
     // =========================================================================
+    const INVENTORY_CATEGORIES = [
+      'Writing instruments', 'Paper & notebooks', 'Copy & printer paper',
+      'Exercise & school supplies', 'Office stationery', 'Folders & files',
+      'Envelopes & mailing', 'Art & drawing supplies', 'Craft & DIY supplies',
+      'Desk accessories', 'Adhesives & tapes', 'Cutting & measuring',
+      'Printing & binding supplies', 'Packaging supplies', 'Labels & stickers',
+      'Books & registers', 'Calculators & electronics',
+      'Computer & printing accessories', 'Cleaning & office supplies',
+      'Presentation supplies', 'School bags & accessories',
+      'Gifts & wrapping supplies', 'Other stationery', 'Cyber Services'
+    ];
+    const SELLING_UNITS = [
+      'piece', 'single', 'sheet', 'pack', 'box', 'ream',
+      'quire', 'set', 'book', 'roll', 'metre'
+    ];
+
     function openInventoryModal(item = null) {
       state.editingItem = item;
       state.invImageData = item && item.image ? item.image : '';
@@ -1416,12 +1435,16 @@
       e.preventDefault();
       const name = document.getElementById('inv-name').value.trim();
       const sku = document.getElementById('inv-sku').value.trim().toUpperCase();
+      const barcode = document.getElementById('inv-barcode').value.trim().toUpperCase();
       const category = document.getElementById('inv-category').value;
-      const unit = document.getElementById('inv-unit').value.trim() || 'pc';
+      const specification = document.getElementById('inv-specification').value.trim();
+      const unit = document.getElementById('inv-unit').value || 'piece';
+      const packDetail = document.getElementById('inv-pack-detail').value.trim();
       const buyPrice = parseFloat(document.getElementById('inv-buy').value) || 0;
       const sellPrice = parseFloat(document.getElementById('inv-sell').value) || 0;
       const trackStock = document.getElementById('inv-track').checked;
       const stock = trackStock ? (parseInt(document.getElementById('inv-stock').value, 10) || 0) : 0;
+      const lowStockAlert = Math.max(0, parseInt(document.getElementById('inv-low-stock').value, 10) || 0);
 
       if (!name || sellPrice <= 0) {
         showToast('Please enter a valid item name and selling price.', 'error');
@@ -1438,8 +1461,12 @@
             ...state.inventory[idx],
             name,
             sku: sku || state.inventory[idx].sku,
+            barcode,
             category,
+            specification,
             unit,
+            packDetail,
+            lowStockAlert,
             buyPrice,
             sellPrice,
             trackStock,
@@ -1451,10 +1478,14 @@
       } else {
         const newItem = {
           id: 'item_' + Date.now(),
-          sku: sku || 'BAR-' + Math.floor(100000 + Math.random() * 900000),
+          sku: sku || 'SKU-' + Math.floor(100000 + Math.random() * 900000),
+          barcode,
           name,
           category,
+          specification,
           unit,
+          packDetail,
+          lowStockAlert,
           buyPrice,
           sellPrice,
           stock,
@@ -2447,7 +2478,7 @@
               <button onclick="state.mobileNavOpen = false; render();" class="lg:hidden p-1.5 rounded-lg bg-white/10 text-white">✕</button>
             </div>
 
-            <nav class="mt-4 px-3 space-y-1">
+            <nav class="mt-2 px-3 space-y-1">
               ${navItems.map(item => {
                 const isActive = state.activeTab === item.id;
                 return `
@@ -2477,17 +2508,17 @@
             </nav>
           </div>
 
-          <div class="px-4 pt-4 pb-6 mt-3 border-t border-white/15 space-y-3">
-            <div class="text-xs font-semibold text-white">
+          <div class="px-4 pt-2 pb-3 mt-1 border-t border-white/15 space-y-1.5">
+            <div class="text-[11px] font-semibold text-white leading-tight">
               Signed in as <strong class="font-extrabold">${state.username || 'Hemstone'}</strong>
             </div>
-            <div class="text-[11px] text-blue-200 font-mono live-clock-text tabular-nums">
+            <div class="text-[10px] text-blue-200 font-mono live-clock-text tabular-nums leading-tight">
               ${state.liveClock}
             </div>
             <button
               type="button"
               onclick="handleLogout()"
-              class="w-full px-4 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+              class="w-full px-4 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             >
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
@@ -2600,7 +2631,7 @@
                       <div class="mt-2 flex items-baseline justify-between">
                         <span class="text-base font-extrabold text-brandBlue-700 font-mono">KES ${formatKES(item.sellPrice)}</span>
                         <span class="text-[11px] font-semibold ${
-                          !item.trackStock ? 'text-emerald-600' : item.stock <= 10 ? 'text-red-600 font-bold' : 'text-slate-500'
+                          !item.trackStock ? 'text-emerald-600' : item.stock <= (Number(item.lowStockAlert) || 10) ? 'text-red-600 font-bold' : 'text-slate-500'
                         }">
                           ${item.trackStock ? `${item.stock} in stock` : 'Unlimited service'}
                         </span>
@@ -2779,7 +2810,7 @@
         i.name.toLowerCase().includes(q) || (i.sku && i.sku.toLowerCase().includes(q)) || i.category.toLowerCase().includes(q)
       );
 
-      const lowStockCount = state.inventory.filter(i => i.trackStock && i.stock <= 10).length;
+      const lowStockCount = state.inventory.filter(i => i.trackStock && i.stock <= (Number(i.lowStockAlert) || 10)).length;
       const totalStockValue = state.inventory.reduce((sum, i) => sum + (i.trackStock ? i.stock * i.sellPrice : 0), 0);
 
       return `
@@ -2870,7 +2901,7 @@
                       <td class="py-3 px-4 text-center">
                         ${!item.trackStock
                           ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-brandBlue-700">Service</span>`
-                          : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${item.stock <= 10 ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-700'}">${item.stock} ${item.unit}</span>`
+                          : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${item.stock <= (Number(item.lowStockAlert) || 10) ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-700'}">${item.stock} ${item.unit}</span>`
                         }
                       </td>
                       <td class="py-3 px-4 text-right space-x-2">
@@ -2886,86 +2917,94 @@
         </div>
 
         ${state.invModalOpen ? `
-          <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-            <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 max-h-[92vh] overflow-y-auto">
+          <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
+            <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-5 sm:p-6 border border-slate-200 max-h-[94vh] overflow-y-auto">
               <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                <h3 class="text-lg font-extrabold text-slate-900">${state.editingItem ? 'Edit Item' : 'Add Inventory Item / Service'}</h3>
-                <button onclick="closeInventoryModal()" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
+                <h3 class="text-lg font-extrabold text-slate-900">${state.editingItem ? 'Edit Product' : 'Add Inventory Product'}</h3>
+                <button type="button" onclick="closeInventoryModal()" aria-label="Close" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
               </div>
               <form onsubmit="saveInventoryItem(event)" class="mt-4 space-y-4">
-                <div class="flex items-center gap-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <div id="inv-image-preview" class="w-16 h-16 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-xs text-slate-400 overflow-hidden shrink-0">
-                    ${state.invImageData
-                      ? `<img src="${state.invImageData}" class="w-full h-full object-cover" />`
-                      : `<span>No photo</span>`
-                    }
-                  </div>
-                  <div class="flex-1 space-y-1">
-                    <label class="block text-xs font-bold text-slate-700">Item Photo (Optional)</label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onchange="handleInventoryImageUpload(this)"
-                      class="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-brandBlue-50 file:text-brandBlue-700 hover:file:bg-brandBlue-100 cursor-pointer"
-                    />
-                    ${state.invImageData ? `
-                      <button type="button" onclick="state.invImageData = ''; render();" class="text-[11px] font-bold text-red-500 hover:underline">Remove photo</button>
-                    ` : ''}
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-2">Product photo</label>
+                  <div class="flex items-center gap-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div id="inv-image-preview" class="w-20 h-20 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-xs text-slate-400 overflow-hidden shrink-0">
+                      ${state.invImageData ? `<img src="${state.invImageData}" class="w-full h-full object-cover" />` : `<span>No photo</span>`}
+                    </div>
+                    <div class="flex-1 min-w-0">
+                      <label for="inv-photo-input" class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="3"/></svg>
+                        Take or choose photo
+                      </label>
+                      <input id="inv-photo-input" type="file" accept="image/*" capture="environment" onchange="handleInventoryImageUpload(this)" class="sr-only" />
+                      <p class="mt-1.5 text-[11px] text-slate-500">Use your camera or choose an image from this device.</p>
+                      ${state.invImageData ? `<button type="button" onclick="state.invImageData = ''; render();" class="mt-1 text-[11px] font-bold text-red-500 hover:underline">Remove photo</button>` : ''}
+                    </div>
                   </div>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div class="sm:col-span-2">
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Item / Service Name *</label>
-                    <input id="inv-name" type="text" required value="${state.editingItem ? state.editingItem.name : ''}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                    <label for="inv-name" class="block text-xs font-bold text-slate-700 mb-1">Product name *</label>
+                    <input id="inv-name" type="text" required value="${state.editingItem ? state.editingItem.name : ''}" placeholder="Enter product name" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                   </div>
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Barcode</label>
+                    <label for="inv-category" class="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                    <select id="inv-category" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                      ${INVENTORY_CATEGORIES.map(c => `<option value="${c}" ${state.editingItem && state.editingItem.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+                      ${state.editingItem && state.editingItem.category && !INVENTORY_CATEGORIES.includes(state.editingItem.category) ? `<option value="${state.editingItem.category}" selected>${state.editingItem.category}</option>` : ''}
+                    </select>
+                  </div>
+                  <div>
+                    <label for="inv-specification" class="block text-xs font-bold text-slate-700 mb-1">Specification</label>
+                    <input id="inv-specification" type="text" value="${state.editingItem ? (state.editingItem.specification || '') : ''}" placeholder="e.g. A4, 80gsm, blue ink" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  </div>
+                  <div>
+                    <label for="inv-unit" class="block text-xs font-bold text-slate-700 mb-1">Selling unit</label>
+                    <select id="inv-unit" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                      ${SELLING_UNITS.map(u => `<option value="${u}" ${state.editingItem && (state.editingItem.unit || 'piece').toLowerCase() === u ? 'selected' : (!state.editingItem && u === 'piece' ? 'selected' : '')}>${u.charAt(0).toUpperCase() + u.slice(1)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label for="inv-pack-detail" class="block text-xs font-bold text-slate-700 mb-1">Pack / quantity detail</label>
+                    <input id="inv-pack-detail" type="text" value="${state.editingItem ? (state.editingItem.packDetail || '') : ''}" placeholder="e.g. 10 pieces per pack" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  </div>
+                  <div>
+                    <label for="inv-sku" class="block text-xs font-bold text-slate-700 mb-1">SKU</label>
+                    <input id="inv-sku" type="text" value="${state.editingItem ? (state.editingItem.sku || '') : ''}" placeholder="Enter SKU" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                  </div>
+                  <div>
+                    <label for="inv-barcode" class="block text-xs font-bold text-slate-700 mb-1">Barcode / QR value</label>
                     <div class="flex gap-1.5">
-                      <input id="inv-sku" type="text" placeholder="Scan or type barcode" value="${state.editingItem ? state.editingItem.sku : ''}" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
-                      <button
-                        type="button"
-                        onclick="openBarcodeScanner('inventory')"
-                        title="Scan Barcode"
-                        class="px-3 py-2 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold shrink-0 cursor-pointer"
-                      >
-                        Scan
-                      </button>
+                      <input id="inv-barcode" type="text" value="${state.editingItem ? (state.editingItem.barcode || '') : ''}" placeholder="Scan or enter barcode / QR" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                      <button type="button" onclick="openBarcodeScanner('inventory')" title="Scan barcode" class="px-3 py-2 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-bold cursor-pointer">Scan</button>
                     </div>
                     <p id="inventory-captured-barcode" class="mt-1 text-[11px] text-emerald-700">${state.lastScannedCode ? `Captured barcode: ${state.lastScannedCode}` : ''}</p>
                   </div>
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Category</label>
-                    <select id="inv-category" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                      ${['Stationery', 'Cyber Services', 'Printing', 'Accessories'].map(c => `
-                        <option value="${c}" ${state.editingItem && state.editingItem.category === c ? 'selected' : ''}>${c}</option>
-                      `).join('')}
-                    </select>
+                    <label for="inv-buy" class="block text-xs font-bold text-slate-700 mb-1">Purchase price (KES)</label>
+                    <input id="inv-buy" type="number" min="0" step="0.01" value="${state.editingItem ? (state.editingItem.buyPrice ?? 0) : '0'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                    <p class="mt-1 text-[10px] text-slate-500">Your cost per selling unit.</p>
                   </div>
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Buying Price (KES)</label>
-                    <input id="inv-buy" type="number" step="0.01" value="${state.editingItem ? state.editingItem.buyPrice : '0'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                    <label for="inv-sell" class="block text-xs font-bold text-slate-700 mb-1">Selling price (KES) *</label>
+                    <input id="inv-sell" type="number" min="0" step="0.01" required value="${state.editingItem ? state.editingItem.sellPrice : ''}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
                   </div>
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Selling Price (KES) *</label>
-                    <input id="inv-sell" type="number" step="0.01" required value="${state.editingItem ? state.editingItem.sellPrice : ''}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                    <label for="inv-stock" class="block text-xs font-bold text-slate-700 mb-1">Stock on hand</label>
+                    <input id="inv-stock" type="number" min="0" step="1" value="${state.editingItem ? state.editingItem.stock : '20'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
                   </div>
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Unit (e.g. pc, ream, page)</label>
-                    <input id="inv-unit" type="text" value="${state.editingItem ? state.editingItem.unit : 'pc'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Opening Stock Qty</label>
-                    <input id="inv-stock" type="number" value="${state.editingItem ? state.editingItem.stock : '20'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+                    <label for="inv-low-stock" class="block text-xs font-bold text-slate-700 mb-1">Low-stock alert level</label>
+                    <input id="inv-low-stock" type="number" min="0" step="1" value="${state.editingItem ? (state.editingItem.lowStockAlert ?? 10) : '10'}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
                   </div>
                 </div>
                 <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                   <input id="inv-track" type="checkbox" ${!state.editingItem || state.editingItem.trackStock ? 'checked' : ''} />
                   Track physical stock count (uncheck for cyber/typing services)
                 </label>
-                <div class="pt-3 flex justify-end gap-2">
-                  <button type="button" onclick="closeInventoryModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
-                  <button type="submit" class="px-5 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-bold cursor-pointer">Save Item</button>
+                <div class="pt-3 flex justify-end gap-2 border-t border-slate-100">
+                  <button type="button" onclick="closeInventoryModal()" class="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
+                  <button type="submit" class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-bold cursor-pointer">Save product</button>
                 </div>
               </form>
             </div>
