@@ -920,53 +920,71 @@
       printInProgress = true;
       const frame = document.createElement('iframe');
       frame.setAttribute('aria-hidden', 'true');
-      frame.style.position = 'fixed';
-      frame.style.right = '0';
-      frame.style.bottom = '0';
-      frame.style.width = '1px';
-      frame.style.height = '1px';
-      frame.style.border = '0';
+      frame.setAttribute('title', 'Print document');
+      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
       document.body.appendChild(frame);
-
-      const styleSheets = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
-        .map(node => node.outerHTML).join('\n');
-      const tailwindScript = document.querySelector('script[src*="cdn.tailwindcss.com"]')?.outerHTML || '';
-      const tailwindConfig = Array.from(document.querySelectorAll('script:not([src])'))
-        .find(node => node.textContent.includes('tailwind.config'))?.outerHTML || '';
-      const printCss = mode === 'thermal' ? `
-        @page { size: 80mm auto; margin: 0; }
-        html, body { width: 80mm !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
-        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        .thermal-receipt-sheet { width: 80mm !important; max-width: 80mm !important; margin: 0 !important; padding: 2mm 3mm !important; box-sizing: border-box !important; page-break-after: avoid !important; break-after: avoid-page !important; }
-        .no-print, button { display: none !important; }
-      ` : `
-        @page { size: A4 portrait; margin: 0; }
-        html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
-        #printable-area { width: 100% !important; padding: 12mm !important; box-sizing: border-box !important; }
-        .no-print, button { display: none !important; }
-      `;
 
       const finishPrint = () => {
         if (frame.parentNode) frame.parentNode.removeChild(frame);
         printInProgress = false;
       };
+      const receiptMarkup = source.innerHTML;
+      const isThermal = mode === 'thermal';
+      const tailwindScript = isThermal
+        ? '<script src="https://cdn.tailwindcss.com"><\/script>'
+        : '';
+      const printStyles = isThermal ? `
+        <style id="receipt-print-style">
+          @page { size: 80mm 200mm; margin: 0; }
+          * { box-sizing: border-box !important; }
+          html, body { width: 80mm !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+          body { color: #0f172a; font-family: Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          #printable-area { display: block !important; width: 80mm !important; margin: 0 !important; padding: 0 !important; }
+          .thermal-receipt-sheet { display: block !important; width: 80mm !important; max-width: 80mm !important; margin: 0 !important; padding: 2mm 3mm !important; page-break-inside: avoid !important; break-inside: avoid-page !important; page-break-after: avoid !important; break-after: avoid-page !important; }
+          .no-print, button { display: none !important; }
+          @media print { html, body, #printable-area { overflow: visible !important; } }
+        </style>` : `
+        <style>
+          @page { size: A4 portrait; margin: 0; }
+          html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+          #printable-area { width: 100% !important; padding: 12mm !important; box-sizing: border-box !important; }
+          .no-print, button { display: none !important; }
+        </style>`;
 
       frame.onload = () => {
         const win = frame.contentWindow;
-        if (!win) { finishPrint(); showToast('Could not open print preview.', 'error'); return; }
-        win.onafterprint = finishPrint;
-        win.focus();
-        setTimeout(() => {
-          try { win.print(); }
-          catch (_) { finishPrint(); showToast('Printing could not be started.', 'error'); }
-        }, 900);
-        // Fallback for browsers that do not fire afterprint for iframe documents.
-        setTimeout(finishPrint, 15000);
+        const doc = frame.contentDocument;
+        if (!win || !doc) { finishPrint(); showToast('Could not open print preview.', 'error'); return; }
+
+        const launchPrint = () => {
+          try {
+            if (isThermal) {
+              const sheet = doc.querySelector('.thermal-receipt-sheet');
+              const style = doc.getElementById('receipt-print-style');
+              if (sheet && style) {
+                // Set the custom roll length to the measured receipt height so Chromium
+                // does not split a normal receipt across two paper pages.
+                const pxHeight = Math.max(sheet.scrollHeight, sheet.getBoundingClientRect().height);
+                const mmHeight = Math.max(70, Math.ceil((pxHeight * 25.4 / 96) + 8));
+                style.textContent = style.textContent.replace(/size:\s*80mm\s+200mm;/, `size: 80mm ${mmHeight}mm;`);
+              }
+            }
+            win.onafterprint = finishPrint;
+            win.focus();
+            win.print();
+          } catch (_) {
+            finishPrint();
+            showToast('Printing could not be started.', 'error');
+          }
+        };
+        // Allow Tailwind CDN styles to finish applying before measuring the receipt.
+        setTimeout(launchPrint, isThermal ? 700 : 150);
+        setTimeout(finishPrint, 30000);
       };
 
       const doc = frame.contentDocument;
       doc.open();
-      doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${String(docTitle || 'Print').replace(/[<>]/g, '')}</title>${tailwindScript}${tailwindConfig}${styleSheets}<style>${printCss}</style></head><body><div id="printable-area">${source.innerHTML}</div></body></html>`);
+      doc.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${String(docTitle || 'Print').replace(/[<>]/g, '')}</title>${tailwindScript}${printStyles}</head><body><div id="printable-area">${receiptMarkup}</div></body></html>`);
       doc.close();
     }
 
@@ -1400,7 +1418,7 @@
       const pointsRequired = Math.ceil(subtotal / 0.5);
       if (state.paymentMethod === 'Loyalty Points') {
         if (!normalizeKenyanPhone(resolvedPhone)) {
-          showToast('Enter the customer's registered phone number to use loyalty points.', 'error'); return;
+          showToast("Enter the customer's registered phone number to use loyalty points.", 'error'); return;
         }
         if (!knownLoyaltyCustomer) {
           showToast('No loyalty account found for this phone number.', 'error'); return;
@@ -2944,7 +2962,7 @@
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }"
                   >
-                    ${method === 'Debt' ? 'Credit / Debt' : method}
+                    ${method === 'Debt' ? 'Credit / Debt' : method === 'Loyalty Points' ? 'Pay with Points' : method}
                   </button>
                 `).join('')}
               </div>
@@ -2986,12 +3004,12 @@
 
               ${state.paymentMethod === 'Loyalty Points' ? `
                 <div class="bg-amber-50 p-3 rounded-xl border border-amber-200 space-y-1 text-[11px] text-amber-900">
-                  <div class="font-extrabold">LOYALTY REDEMPTION</div>
+                  <div class="font-extrabold text-sm">PAY WITH LOYALTY POINTS</div>
                   <div>1 point = KES 0.50</div>
                   <div>Customer points: <strong>${(getLoyaltyCustomer(state.checkoutCustomerPhone)?.points || 0)} pts</strong></div>
                   <div>Points required for this purchase: <strong>${Math.ceil(cartSubtotal / 0.5)} pts</strong></div>
                   <div>Purchase value: <strong>KES ${formatKES(cartSubtotal)}</strong></div>
-                  <p class="pt-1">Enter the customer's registered phone number above. The system will deduct the required points when you complete the sale. Loyalty-point purchases do not earn additional points.</p>
+                  <p class="pt-1 font-semibold">This option pays the full purchase total using the customer's points. Enter the phone number linked to their loyalty account, then press Complete Sale. The system checks the balance and deducts the points automatically. Purchases paid fully with points do not earn new points.</p>
                 </div>
               ` : ''}
 
