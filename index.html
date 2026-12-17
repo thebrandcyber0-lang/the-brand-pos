@@ -273,6 +273,7 @@
       INVENTORY: 'tbc_pos_inventory_prod_v1',
       SALES: 'tbc_pos_sales_prod_v1',
       DEBTS: 'tbc_pos_debts_prod_v1',
+      LOYALTY: 'tbc_pos_loyalty_customers_v1',
       FOOTER: 'tbc_pos_footer_v1',
       LOGO_URL: 'tbc_pos_logo_url_v1',
       FRIDAY_SMS_ENABLED: 'tbc_pos_friday_sms_enabled_v1',
@@ -333,6 +334,7 @@
       inventory: [],
       sales: [],
       debts: [],
+      loyaltyCustomers: [], // keyed strictly by normalized customer phone number
       receiptFooter: 'Thank you. Please come again.',
       customLogoSrc: '',
 
@@ -434,6 +436,7 @@
         inventory: state.inventory,
         sales: state.sales,
         debts: state.debts,
+        loyaltyCustomers: state.loyaltyCustomers,
         receiptFooter: state.receiptFooter,
         customLogoSrc: state.customLogoSrc,
         sharedPassHash: localStorage.getItem(STORAGE_KEYS.PASS_HASH) || ''
@@ -506,6 +509,9 @@
           }
           if (Array.isArray(data.debts)) {
             state.debts = mergeRecordsById(state.debts, data.debts, normalizeDebts);
+          }
+          if (Array.isArray(data.loyaltyCustomers)) {
+            state.loyaltyCustomers = mergeRecordsById(state.loyaltyCustomers, data.loyaltyCustomers);
           }
           if (typeof data.receiptFooter === 'string' && data.receiptFooter.trim() !== '') {
             state.receiptFooter = data.receiptFooter;
@@ -721,6 +727,8 @@
 
         const savedDebts = localStorage.getItem(STORAGE_KEYS.DEBTS);
         state.debts = savedDebts ? normalizeDebts(JSON.parse(savedDebts)) : [];
+        const savedLoyalty = localStorage.getItem(STORAGE_KEYS.LOYALTY);
+        state.loyaltyCustomers = savedLoyalty ? JSON.parse(savedLoyalty) : [];
 
         const savedFooter = localStorage.getItem(STORAGE_KEYS.FOOTER);
         if (savedFooter) state.receiptFooter = savedFooter;
@@ -782,6 +790,7 @@
         localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(state.inventory));
         localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
         localStorage.setItem(STORAGE_KEYS.DEBTS, JSON.stringify(state.debts));
+        localStorage.setItem(STORAGE_KEYS.LOYALTY, JSON.stringify(state.loyaltyCustomers || []));
         if (typeof state.receiptFooter !== 'undefined') {
           localStorage.setItem(STORAGE_KEYS.FOOTER, state.receiptFooter);
         }
@@ -1272,6 +1281,31 @@
       render();
     }
 
+    // CUSTOMER LOYALTY: one point for each complete KES 100 spent.
+    // Customer identity is the normalized phone number, never the customer name.
+    function getLoyaltyCustomer(rawPhone) {
+      const phone = normalizeKenyanPhone(rawPhone);
+      if (!phone) return null;
+      return (state.loyaltyCustomers || []).find(c => c.phone === phone) || null;
+    }
+
+    function getLoyaltyPreview(rawPhone, amount = 0) {
+      const customer = getLoyaltyCustomer(rawPhone);
+      const previousPoints = customer ? Number(customer.points) || 0 : 0;
+      const pointsEarned = Math.floor((Number(amount) || 0) / 100);
+      return { previousPoints, pointsEarned, totalPoints: previousPoints + pointsEarned, phone: normalizeKenyanPhone(rawPhone) };
+    }
+
+    function updateCheckoutLoyaltyPreview() {
+      const el = document.getElementById('checkout-loyalty-preview');
+      if (!el) return;
+      const amount = state.cart.reduce((sum, item) => sum + (Number(item.sellPrice) * Number(item.qty)), 0);
+      const info = getLoyaltyPreview(state.checkoutCustomerPhone, amount);
+      el.textContent = info.phone
+        ? `Previous: ${info.previousPoints} pts · This purchase: +${info.pointsEarned} pts · After sale: ${info.totalPoints} pts`
+        : 'Enter a valid phone number to view and earn customer loyalty points.';
+    }
+
     function completeSale() {
       if (state.cart.length === 0) {
         showToast('Cart is empty. Add items before checking out.', 'error');
@@ -1283,8 +1317,9 @@
       const totalCost = state.cart.reduce((sum, item) => sum + ((item.buyPrice || 0) * item.qty), 0);
       const totalProfit = subtotal - totalCost;
 
-      const resolvedName = (state.checkoutCustomerName || '').trim();
       const resolvedPhone = (state.checkoutCustomerPhone || '').trim();
+      const knownLoyaltyCustomer = getLoyaltyCustomer(resolvedPhone);
+      const resolvedName = (state.checkoutCustomerName || '').trim() || (knownLoyaltyCustomer && knownLoyaltyCustomer.customerName) || '';
       const resolvedDueDate = state.checkoutDueDate || '';
 
       if (state.paymentMethod === 'Debt' && !resolvedName) {
@@ -1328,6 +1363,19 @@
         .map(i => `${i.qty}x ${i.name} @ KES ${formatKES(i.price)} (= KES ${formatKES(i.total)})`)
         .join(', ');
 
+      const loyaltyInfo = getLoyaltyPreview(resolvedPhone, subtotal);
+      if (loyaltyInfo.phone) {
+        let loyaltyCustomer = getLoyaltyCustomer(loyaltyInfo.phone);
+        if (!loyaltyCustomer) {
+          loyaltyCustomer = { id: loyaltyInfo.phone, phone: loyaltyInfo.phone, points: 0, totalSpent: 0, purchases: 0, customerName: resolvedName || '' };
+          state.loyaltyCustomers.push(loyaltyCustomer);
+        }
+        loyaltyCustomer.points = loyaltyInfo.totalPoints;
+        loyaltyCustomer.totalSpent = (Number(loyaltyCustomer.totalSpent) || 0) + subtotal;
+        loyaltyCustomer.purchases = (Number(loyaltyCustomer.purchases) || 0) + 1;
+        if (resolvedName) loyaltyCustomer.customerName = resolvedName;
+      }
+
       const saleRecord = {
         id: 'sale_' + Date.now(),
         receiptNo,
@@ -1343,7 +1391,8 @@
         mpesaRef: state.paymentMethod === 'M-PESA' ? (state.mpesaRef.trim() || 'M-PESA Till') : '',
         cashTendered: state.paymentMethod === 'Cash' && state.cashTendered ? parseFloat(state.cashTendered) : subtotal,
         customerName: resolvedName || 'Walk-in Customer',
-        customerPhone: resolvedPhone
+        customerPhone: loyaltyInfo.phone || resolvedPhone,
+        loyalty: { previousPoints: loyaltyInfo.previousPoints, pointsEarned: loyaltyInfo.phone ? loyaltyInfo.pointsEarned : 0, totalPoints: loyaltyInfo.phone ? loyaltyInfo.totalPoints : 0 }
       };
 
       state.sales.unshift(saleRecord);
@@ -2320,7 +2369,8 @@
         exportedAt: getNowFormatted().full,
         inventory: state.inventory,
         sales: state.sales,
-        debts: state.debts
+        debts: state.debts,
+        loyaltyCustomers: state.loyaltyCustomers || []
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -2336,6 +2386,7 @@
       localStorage.removeItem(STORAGE_KEYS.INVENTORY);
       localStorage.removeItem(STORAGE_KEYS.SALES);
       localStorage.removeItem(STORAGE_KEYS.DEBTS);
+      localStorage.removeItem(STORAGE_KEYS.LOYALTY);
       initApp();
       showToast('All inventory, sales, and debt records cleared.');
     }
@@ -2603,6 +2654,8 @@
     }
 
     function renderCheckoutView() {
+      const checkoutLoyalty = getLoyaltyPreview(state.checkoutCustomerPhone, state.cart.reduce((sum, item) => sum + (Number(item.sellPrice) * Number(item.qty)), 0));
+      const checkoutLoyaltyText = checkoutLoyalty.phone ? `Previous: ${checkoutLoyalty.previousPoints} pts · This purchase: +${checkoutLoyalty.pointsEarned} pts · After sale: ${checkoutLoyalty.totalPoints} pts` : 'Enter a valid phone number to view and earn customer loyalty points.';
       const categories = ['All', 'Stationery', 'Cyber Services', 'Printing', 'Accessories'];
       const query = state.checkoutSearch.toLowerCase();
 
@@ -2778,7 +2831,7 @@
                   type="text"
                   list="existing-debtors-list"
                   value="${state.checkoutCustomerName}"
-                  oninput="state.checkoutCustomerName = this.value; const match = state.debts.find(d => d.customerName.toLowerCase() === this.value.trim().toLowerCase()); if (match && match.phone) { state.checkoutCustomerPhone = match.phone; const phEl = document.getElementById('checkout-cust-phone'); if (phEl) phEl.value = match.phone; }"
+                  oninput="state.checkoutCustomerName = this.value; const match = state.debts.find(d => d.customerName.toLowerCase() === this.value.trim().toLowerCase()); if (match && match.phone) { state.checkoutCustomerPhone = match.phone; const phEl = document.getElementById('checkout-cust-phone'); if (phEl) phEl.value = match.phone; } updateCheckoutLoyaltyPreview();"
                   placeholder="${state.paymentMethod === 'Debt' ? 'Customer Name *' : 'Customer Name'}"
                   class="w-full px-3 py-2 rounded-xl border ${state.paymentMethod === 'Debt' ? 'border-brandOrange-400 bg-orange-50/40' : 'border-slate-200 bg-slate-50'} text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
                 />
@@ -2787,11 +2840,12 @@
                   type="tel"
                   ${state.paymentMethod === 'Debt' ? 'required' : ''}
                   value="${state.checkoutCustomerPhone}"
-                  oninput="state.checkoutCustomerPhone = this.value;"
+                  oninput="state.checkoutCustomerPhone = this.value; const loyaltyCustomer = getLoyaltyCustomer(this.value); if (loyaltyCustomer && !state.checkoutCustomerName) { state.checkoutCustomerName = loyaltyCustomer.customerName || ''; const nameEl = this.parentElement.querySelector('input[type=text]'); if (nameEl) nameEl.value = state.checkoutCustomerName; } updateCheckoutLoyaltyPreview();"
                   placeholder="Phone (e.g. 0712...)"
                   class="w-full px-3 py-2 rounded-xl border ${state.paymentMethod === 'Debt' ? 'border-brandOrange-400 bg-orange-50/40' : 'border-slate-200 bg-slate-50'} text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
                 />
               </div>
+              <div id="checkout-loyalty-preview" class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[10px] font-semibold text-amber-900">${checkoutLoyaltyText}</div>
               ${state.paymentMethod === 'Debt' ? `<div><label class="block text-[11px] font-bold text-slate-600 mb-1">Payment Due Date</label><input type="date" required min="${new Date().toISOString().slice(0,10)}" value="${state.checkoutDueDate}" onchange="state.checkoutDueDate = this.value" class="w-full px-3 py-2 rounded-xl border border-orange-200 text-xs" /></div>` : ''}
               <datalist id="existing-debtors-list">
                 ${state.debts.map(d => `<option value="${d.customerName}"></option>`).join('')}
@@ -3211,6 +3265,13 @@
             <div class="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
+                onclick="${isAck ? `sendPaymentAcknowledgementWhatsApp('${debt.id}', state.waImageModal.paymentInfo)` : `sendDebtReminder('${debt.id}', 'whatsapp')`}"
+                class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Send WhatsApp Text
+              </button>
+              <button
+                type="button"
                 onclick="downloadWhatsAppImageFile()"
                 ${!state.waImagePreviewUrl ? 'disabled' : ''}
                 class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
@@ -3549,13 +3610,7 @@
                   onclick="openWhatsAppImageModal('${ackDebt.id}', 'acknowledgement', state.lastPaymentAck)"
                   class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
                 >
-                  WhatsApp Image
-                </button>
-                <button
-                  onclick="sendPaymentAcknowledgementWhatsApp('${ackDebt.id}', state.lastPaymentAck)"
-                  class="px-3.5 py-2 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold cursor-pointer"
-                >
-                  Send Ack (WA Text)
+                  WhatsApp
                 </button>
                 <button
                   onclick="sendPaymentAcknowledgementSMS('${ackDebt.id}', state.lastPaymentAck)"
@@ -3657,12 +3712,11 @@
                             </button>
                             <button
                               onclick="openWhatsAppImageModal('${d.id}', 'statement', null)"
-                              title="Generate & Share Statement Image on WhatsApp"
+                              title="Open WhatsApp options: send text or share statement image"
                               class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                             >
-                              WhatsApp Img
+                              WhatsApp
                             </button>
-                            <button onclick="sendDebtReminder('${d.id}', 'whatsapp')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold cursor-pointer">WhatsApp</button>
                             <button onclick="sendDebtReminder('${d.id}', 'sms')" class="px-2.5 py-1.5 rounded-lg bg-slate-700 text-white text-[10px] font-extrabold cursor-pointer">SMS</button>
                             ${d.balance > 0 ? `
                               <button
@@ -4732,20 +4786,34 @@
               <div class="mt-1.5 pt-1.5 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
                 <div class="flex justify-between"><span>Items Count:</span><span>${r.totalItemsCount}</span></div>
                 <div class="flex justify-between"><span>Payment:</span><span>${r.paymentMethod}${r.mpesaRef ? ` (${r.mpesaRef})` : ''}</span></div>
-                <div class="flex justify-between"><span>Paybill/Acc:</span><span>${BUSINESS_INFO.paybill}/${BUSINESS_INFO.accountNumber}</span></div>
-                <div class="flex justify-between"><span>Account Name:</span><span>${BUSINESS_INFO.accountName}</span></div>
-                ${r.paymentMethod === 'Debt' ? `
-                  <div class="flex justify-between font-bold"><span>Debtor:</span><span>${r.customerName}</span></div>
-                ` : ''}
                 <div class="flex justify-between text-xs font-extrabold pt-1 border-t border-dashed border-slate-900">
                   <span>TOTAL</span>
                   <span>KES ${formatKES(r.totalAmount)}</span>
                 </div>
               </div>
 
-              <div class="mt-3 pt-2 border-t border-dashed border-slate-900 text-center space-y-0.5 text-[10px]">
+              <div class="mt-1.5 pt-1.5 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
+                <div class="flex justify-between font-bold"><span>Customer:</span><span class="text-right">${r.customerName || 'Walk-in Customer'}</span></div>
+                ${r.customerPhone ? `<div class="flex justify-between"><span>Phone:</span><span>${r.customerPhone}</span></div>` : ''}
+                ${r.loyalty && r.customerPhone ? `
+                  <div class="pt-1 border-t border-dashed border-slate-300">
+                    <div class="flex justify-between"><span>Previous Points:</span><span>${r.loyalty.previousPoints || 0}</span></div>
+                    <div class="flex justify-between"><span>Points Earned:</span><span>+${r.loyalty.pointsEarned || 0}</span></div>
+                    <div class="flex justify-between font-extrabold"><span>LOYALTY BALANCE:</span><span>${r.loyalty.totalPoints || 0} pts</span></div>
+                  </div>
+                ` : (r.customerPhone ? '' : `<div class="text-center text-[9px]">Add phone number next time to collect loyalty points.</div>`)}
+              </div>
+
+              <div class="mt-2 pt-2 border-t border-dashed border-slate-900 text-center space-y-0.5 text-[10px]">
                 <div>${state.receiptFooter}</div>
                 <div>${r.receiptNo}</div>
+              </div>
+
+              <div class="mt-2 pt-2 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
+                <div class="font-extrabold text-center">M-PESA PAYMENT DETAILS</div>
+                <div class="flex justify-between"><span>Paybill:</span><span>${BUSINESS_INFO.paybill}</span></div>
+                <div class="flex justify-between"><span>Account:</span><span>${BUSINESS_INFO.accountNumber}</span></div>
+                <div class="flex justify-between"><span>Account Name:</span><span>${BUSINESS_INFO.accountName}</span></div>
               </div>
             </div>
 
