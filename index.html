@@ -355,6 +355,7 @@
       checkoutCustomerName: '',
       checkoutCustomerPhone: '',
       checkoutDueDate: '',
+      loyaltyPointsToRedeem: '',
       lastScannedCode: '',
       activeReceipt: null,
 
@@ -904,36 +905,69 @@
     // =========================================================================
     // 5. THERMAL RECEIPT & DOCUMENT PRINTING / PDF EXPORT
     // =========================================================================
+    let printInProgress = false;
     function printElement(elementId, docTitle = '', mode = 'a4') {
+      if (printInProgress) {
+        showToast('A print job is already open. Complete or close it first.', 'error');
+        return;
+      }
       const source = document.getElementById(elementId);
       if (!source) {
         showToast('Nothing found to print.', 'error');
         return;
       }
 
-      let tempContainer = document.getElementById('printable-area');
-      if (!tempContainer) {
-        tempContainer = document.createElement('div');
-        tempContainer.id = 'printable-area';
-        document.body.appendChild(tempContainer);
-      }
+      printInProgress = true;
+      const frame = document.createElement('iframe');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.style.position = 'fixed';
+      frame.style.right = '0';
+      frame.style.bottom = '0';
+      frame.style.width = '1px';
+      frame.style.height = '1px';
+      frame.style.border = '0';
+      document.body.appendChild(frame);
 
-      document.body.classList.remove('print-thermal', 'print-a4');
-      document.body.classList.add(mode === 'thermal' ? 'print-thermal' : 'print-a4');
+      const styleSheets = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+        .map(node => node.outerHTML).join('\n');
+      const tailwindScript = document.querySelector('script[src*="cdn.tailwindcss.com"]')?.outerHTML || '';
+      const tailwindConfig = Array.from(document.querySelectorAll('script:not([src])'))
+        .find(node => node.textContent.includes('tailwind.config'))?.outerHTML || '';
+      const printCss = mode === 'thermal' ? `
+        @page { size: 80mm auto; margin: 0; }
+        html, body { width: 80mm !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .thermal-receipt-sheet { width: 80mm !important; max-width: 80mm !important; margin: 0 !important; padding: 2mm 3mm !important; box-sizing: border-box !important; page-break-after: avoid !important; break-after: avoid-page !important; }
+        .no-print, button { display: none !important; }
+      ` : `
+        @page { size: A4 portrait; margin: 0; }
+        html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+        #printable-area { width: 100% !important; padding: 12mm !important; box-sizing: border-box !important; }
+        .no-print, button { display: none !important; }
+      `;
 
-      tempContainer.innerHTML = source.innerHTML;
-      const prevTitle = document.title;
-      if (docTitle) document.title = docTitle;
+      const finishPrint = () => {
+        if (frame.parentNode) frame.parentNode.removeChild(frame);
+        printInProgress = false;
+      };
 
-      window.print();
+      frame.onload = () => {
+        const win = frame.contentWindow;
+        if (!win) { finishPrint(); showToast('Could not open print preview.', 'error'); return; }
+        win.onafterprint = finishPrint;
+        win.focus();
+        setTimeout(() => {
+          try { win.print(); }
+          catch (_) { finishPrint(); showToast('Printing could not be started.', 'error'); }
+        }, 900);
+        // Fallback for browsers that do not fire afterprint for iframe documents.
+        setTimeout(finishPrint, 15000);
+      };
 
-      setTimeout(() => {
-        if (tempContainer && tempContainer.parentNode) {
-          tempContainer.parentNode.removeChild(tempContainer);
-        }
-        document.body.classList.remove('print-thermal', 'print-a4');
-        document.title = prevTitle;
-      }, 600);
+      const doc = frame.contentDocument;
+      doc.open();
+      doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${String(docTitle || 'Print').replace(/[<>]/g, '')}</title>${tailwindScript}${tailwindConfig}${styleSheets}<style>${printCss}</style></head><body><div id="printable-area">${source.innerHTML}</div></body></html>`);
+      doc.close();
     }
 
     function downloadElementAsPDF(elementId, fileName = 'Document') {
@@ -1306,6 +1340,26 @@
         : 'Enter a valid phone number to view and earn customer loyalty points.';
     }
 
+    function manuallyDeductLoyaltyPoints() {
+      const customer = getLoyaltyCustomer(state.checkoutCustomerPhone);
+      if (!customer) { showToast('Enter a phone number with an existing loyalty account first.', 'error'); return; }
+      const available = Math.max(0, Number(customer.points) || 0);
+      if (!available) { showToast('This customer has no loyalty points to deduct.', 'error'); return; }
+      const raw = window.prompt(`Customer: ${customer.customerName || customer.phone}\nAvailable points: ${available}\nValue: KES ${(available * 0.5).toFixed(2)}\nEnter points to deduct:`);
+      if (raw === null) return;
+      const points = Number(raw);
+      if (!Number.isInteger(points) || points < 1 || points > available) {
+        showToast(`Enter a whole number from 1 to ${available}.`, 'error'); return;
+      }
+      const now = getNowFormatted();
+      customer.points = available - points;
+      customer.adjustments = Array.isArray(customer.adjustments) ? customer.adjustments : [];
+      customer.adjustments.push({ id: 'adj_' + Date.now(), type: 'MANUAL_REDEMPTION', points: -points, value: points * 0.5, date: now.date, time: now.time, cashier: state.username });
+      saveData();
+      render();
+      showToast(`${points} points deducted (KES ${(points * 0.5).toFixed(2)} value).`);
+    }
+
     function completeSale() {
       if (state.cart.length === 0) {
         showToast('Cart is empty. Add items before checking out.', 'error');
@@ -1343,6 +1397,19 @@
         }
       }
 
+      const pointsRequired = Math.ceil(subtotal / 0.5);
+      if (state.paymentMethod === 'Loyalty Points') {
+        if (!normalizeKenyanPhone(resolvedPhone)) {
+          showToast('Enter the customer's registered phone number to use loyalty points.', 'error'); return;
+        }
+        if (!knownLoyaltyCustomer) {
+          showToast('No loyalty account found for this phone number.', 'error'); return;
+        }
+        if ((Number(knownLoyaltyCustomer.points) || 0) < pointsRequired) {
+          showToast(`Insufficient points. This purchase needs ${pointsRequired} points (KES ${formatKES(subtotal)}).`, 'error'); return;
+        }
+      }
+
       state.cart.forEach(cItem => {
         const inv = state.inventory.find(i => i.id === cItem.id);
         if (inv && inv.trackStock) {
@@ -1364,16 +1431,24 @@
         .join(', ');
 
       const loyaltyInfo = getLoyaltyPreview(resolvedPhone, subtotal);
+      const pointsRedeemed = state.paymentMethod === 'Loyalty Points' ? pointsRequired : 0;
+      const pointsEarned = loyaltyInfo.phone && state.paymentMethod !== 'Loyalty Points' ? loyaltyInfo.pointsEarned : 0;
+      let loyaltyBalanceAfter = loyaltyInfo.previousPoints;
       if (loyaltyInfo.phone) {
         let loyaltyCustomer = getLoyaltyCustomer(loyaltyInfo.phone);
         if (!loyaltyCustomer) {
           loyaltyCustomer = { id: loyaltyInfo.phone, phone: loyaltyInfo.phone, points: 0, totalSpent: 0, purchases: 0, customerName: resolvedName || '' };
           state.loyaltyCustomers.push(loyaltyCustomer);
         }
-        loyaltyCustomer.points = loyaltyInfo.totalPoints;
-        loyaltyCustomer.totalSpent = (Number(loyaltyCustomer.totalSpent) || 0) + subtotal;
+        loyaltyCustomer.points = Math.max(0, loyaltyInfo.previousPoints - pointsRedeemed + pointsEarned);
+        loyaltyCustomer.totalSpent = (Number(loyaltyCustomer.totalSpent) || 0) + (state.paymentMethod === 'Loyalty Points' ? 0 : subtotal);
         loyaltyCustomer.purchases = (Number(loyaltyCustomer.purchases) || 0) + 1;
         if (resolvedName) loyaltyCustomer.customerName = resolvedName;
+        if (pointsRedeemed) {
+          loyaltyCustomer.adjustments = Array.isArray(loyaltyCustomer.adjustments) ? loyaltyCustomer.adjustments : [];
+          loyaltyCustomer.adjustments.push({ id: 'red_' + Date.now(), type: 'PURCHASE_REDEMPTION', points: -pointsRedeemed, value: subtotal, date: now.date, time: now.time, receiptNo });
+        }
+        loyaltyBalanceAfter = loyaltyCustomer.points;
       }
 
       const saleRecord = {
@@ -1392,7 +1467,7 @@
         cashTendered: state.paymentMethod === 'Cash' && state.cashTendered ? parseFloat(state.cashTendered) : subtotal,
         customerName: resolvedName || 'Walk-in Customer',
         customerPhone: loyaltyInfo.phone || resolvedPhone,
-        loyalty: { previousPoints: loyaltyInfo.previousPoints, pointsEarned: loyaltyInfo.phone ? loyaltyInfo.pointsEarned : 0, totalPoints: loyaltyInfo.phone ? loyaltyInfo.totalPoints : 0 }
+        loyalty: { previousPoints: loyaltyInfo.previousPoints, pointsEarned, pointsRedeemed, redemptionValue: pointsRedeemed * 0.5, totalPoints: loyaltyInfo.phone ? loyaltyBalanceAfter : 0 }
       };
 
       state.sales.unshift(saleRecord);
@@ -1465,6 +1540,7 @@
       state.checkoutCustomerName = '';
       state.checkoutCustomerPhone = '';
       state.checkoutDueDate = '';
+      state.loyaltyPointsToRedeem = '';
       render();
       showToast(state.paymentMethod === 'Debt'
         ? `Credit sale added to Debt Management for ${resolvedName}!`
@@ -2845,7 +2921,10 @@
                   class="w-full px-3 py-2 rounded-xl border ${state.paymentMethod === 'Debt' ? 'border-brandOrange-400 bg-orange-50/40' : 'border-slate-200 bg-slate-50'} text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
                 />
               </div>
-              <div id="checkout-loyalty-preview" class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[10px] font-semibold text-amber-900">${checkoutLoyaltyText}</div>
+              <div class="space-y-2">
+                <div id="checkout-loyalty-preview" class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[10px] font-semibold text-amber-900">${checkoutLoyaltyText}</div>
+                <button type="button" onclick="manuallyDeductLoyaltyPoints()" class="text-[10px] font-extrabold text-amber-800 underline underline-offset-2">Manually deduct / redeem points</button>
+              </div>
               ${state.paymentMethod === 'Debt' ? `<div><label class="block text-[11px] font-bold text-slate-600 mb-1">Payment Due Date</label><input type="date" required min="${new Date().toISOString().slice(0,10)}" value="${state.checkoutDueDate}" onchange="state.checkoutDueDate = this.value" class="w-full px-3 py-2 rounded-xl border border-orange-200 text-xs" /></div>` : ''}
               <datalist id="existing-debtors-list">
                 ${state.debts.map(d => `<option value="${d.customerName}"></option>`).join('')}
@@ -2854,8 +2933,8 @@
 
             <div class="pt-3 border-t border-slate-100 space-y-3">
               <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Payment Method</label>
-              <div class="grid grid-cols-3 gap-2">
-                ${['Cash', 'M-PESA', 'Debt'].map(method => `
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                ${['Cash', 'M-PESA', 'Debt', 'Loyalty Points'].map(method => `
                   <button
                     type="button"
                     onclick="state.paymentMethod = '${method}'; render();"
@@ -2902,6 +2981,17 @@
                     placeholder="e.g. SLB89K2M1P"
                     class="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white font-mono text-xs uppercase focus:outline-none"
                   />
+                </div>
+              ` : ''}
+
+              ${state.paymentMethod === 'Loyalty Points' ? `
+                <div class="bg-amber-50 p-3 rounded-xl border border-amber-200 space-y-1 text-[11px] text-amber-900">
+                  <div class="font-extrabold">LOYALTY REDEMPTION</div>
+                  <div>1 point = KES 0.50</div>
+                  <div>Customer points: <strong>${(getLoyaltyCustomer(state.checkoutCustomerPhone)?.points || 0)} pts</strong></div>
+                  <div>Points required for this purchase: <strong>${Math.ceil(cartSubtotal / 0.5)} pts</strong></div>
+                  <div>Purchase value: <strong>KES ${formatKES(cartSubtotal)}</strong></div>
+                  <p class="pt-1">Enter the customer's registered phone number above. The system will deduct the required points when you complete the sale. Loyalty-point purchases do not earn additional points.</p>
                 </div>
               ` : ''}
 
@@ -4786,6 +4876,7 @@
               <div class="mt-1.5 pt-1.5 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
                 <div class="flex justify-between"><span>Items Count:</span><span>${r.totalItemsCount}</span></div>
                 <div class="flex justify-between"><span>Payment:</span><span>${r.paymentMethod}${r.mpesaRef ? ` (${r.mpesaRef})` : ''}</span></div>
+                ${r.paymentMethod === 'Loyalty Points' ? `<div class="flex justify-between"><span>Points Used:</span><span>${r.loyalty?.pointsRedeemed || 0} pts (KES ${formatKES(r.loyalty?.redemptionValue || 0)})</span></div>` : ''}
                 <div class="flex justify-between text-xs font-extrabold pt-1 border-t border-dashed border-slate-900">
                   <span>TOTAL</span>
                   <span>KES ${formatKES(r.totalAmount)}</span>
@@ -4799,6 +4890,7 @@
                   <div class="pt-1 border-t border-dashed border-slate-300">
                     <div class="flex justify-between"><span>Previous Points:</span><span>${r.loyalty.previousPoints || 0}</span></div>
                     <div class="flex justify-between"><span>Points Earned:</span><span>+${r.loyalty.pointsEarned || 0}</span></div>
+                    ${r.loyalty.pointsRedeemed ? `<div class="flex justify-between"><span>Points Redeemed:</span><span>-${r.loyalty.pointsRedeemed} (${`KES ${formatKES(r.loyalty.redemptionValue || 0)}`})</span></div>` : ''}
                     <div class="flex justify-between font-extrabold"><span>LOYALTY BALANCE:</span><span>${r.loyalty.totalPoints || 0} pts</span></div>
                   </div>
                 ` : (r.customerPhone ? '' : `<div class="text-center text-[9px]">Add phone number next time to collect loyalty points.</div>`)}
