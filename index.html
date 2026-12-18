@@ -4079,28 +4079,50 @@
       `;
     }
 
-    function handleSalesSearchInput(input) {
-      const cursorStart = input.selectionStart;
-      const cursorEnd = input.selectionEnd;
-      state.salesSearch = input.value;
-      render();
-      const searchInput = document.getElementById('sales-history-search');
-      if (searchInput) {
-        searchInput.focus();
-        if (typeof cursorStart === 'number' && typeof cursorEnd === 'number') {
-          searchInput.setSelectionRange(cursorStart, cursorEnd);
-        }
+    function getFilteredSalesHistory() {
+      const q = String(state.salesSearch || '').toLowerCase().trim();
+      return state.sales.filter(s =>
+        String(s.receiptNo || '').toLowerCase().includes(q) ||
+        String(s.paymentMethod || '').toLowerCase().includes(q) ||
+        String(s.date || '').toLowerCase().includes(q) ||
+        (Array.isArray(s.items) && s.items.some(i => String(i.name || '').toLowerCase().includes(q)))
+      );
+    }
+
+    function renderSalesHistoryRows(filteredSales) {
+      if (!filteredSales.length) {
+        return '<tr><td colspan="6" class="py-10 text-center text-slate-400 text-xs">No sales transactions recorded yet.</td></tr>';
       }
+      return filteredSales.map(s => `
+        <tr class="hover:bg-slate-50/70">
+          <td class="py-3 px-4 font-mono text-xs font-bold text-brandBlue-700">${s.receiptNo}</td>
+          <td class="py-3 px-4 font-mono text-xs text-slate-500">${s.date} ${s.time}</td>
+          <td class="py-3 px-4 text-xs text-slate-700">${s.items.map(i => `${i.qty}× ${i.name}`).join(', ')}</td>
+          <td class="py-3 px-4">
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${
+              s.paymentMethod === 'M-PESA' ? 'bg-emerald-100 text-emerald-800' :
+              s.paymentMethod === 'Debt' ? 'bg-orange-100 text-brandOrange-700' :
+              'bg-blue-100 text-brandBlue-700'
+            }">
+              ${s.paymentMethod}${s.mpesaRef ? ` (${s.mpesaRef})` : ''}
+            </span>
+          </td>
+          <td class="py-3 px-4 text-right font-mono font-extrabold text-slate-900">${formatKES(s.totalAmount)}</td>
+          <td class="py-3 px-4 text-right">
+            <button onclick="openReceiptById('${s.id}')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-brandOrange-500 hover:text-white text-xs font-bold transition cursor-pointer">View / Print</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function handleSalesSearchInput(input) {
+      state.salesSearch = input.value;
+      const tbody = document.getElementById('sales-history-results');
+      if (tbody) tbody.innerHTML = renderSalesHistoryRows(getFilteredSalesHistory());
     }
 
     function renderSalesHistoryView() {
-      const q = state.salesSearch.toLowerCase();
-      const filteredSales = state.sales.filter(s =>
-        s.receiptNo.toLowerCase().includes(q) ||
-        s.paymentMethod.toLowerCase().includes(q) ||
-        s.date.includes(q) ||
-        s.items.some(i => i.name.toLowerCase().includes(q))
-      );
+      const filteredSales = getFilteredSalesHistory();
 
       return `
         <div class="space-y-6">
@@ -4132,36 +4154,8 @@
                     <th class="py-3 px-4 text-right">Thermal Receipt</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-slate-100 text-sm">
-                  ${filteredSales.length === 0 ? `
-                    <tr><td colspan="6" class="py-10 text-center text-slate-400 text-xs">No sales transactions recorded yet.</td></tr>
-                  ` : filteredSales.map(s => `
-                    <tr class="hover:bg-slate-50/70">
-                      <td class="py-3 px-4 font-mono text-xs font-bold text-brandBlue-700">${s.receiptNo}</td>
-                      <td class="py-3 px-4 font-mono text-xs text-slate-500">${s.date} ${s.time}</td>
-                      <td class="py-3 px-4 text-xs text-slate-700">${s.items.map(i => `${i.qty}× ${i.name}`).join(', ')}</td>
-                      <td class="py-3 px-4">
-                        <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                          s.paymentMethod === 'M-PESA'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : s.paymentMethod === 'Debt'
-                            ? 'bg-orange-100 text-brandOrange-700'
-                            : 'bg-blue-100 text-brandBlue-700'
-                        }">
-                          ${s.paymentMethod}${s.mpesaRef ? ` (${s.mpesaRef})` : ''}
-                        </span>
-                      </td>
-                      <td class="py-3 px-4 text-right font-mono font-extrabold text-slate-900">${formatKES(s.totalAmount)}</td>
-                      <td class="py-3 px-4 text-right">
-                        <button
-                          onclick="openReceiptById('${s.id}')"
-                          class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-brandOrange-500 hover:text-white text-xs font-bold transition cursor-pointer"
-                        >
-                          View / Print
-                        </button>
-                      </td>
-                    </tr>
-                  `).join('')}
+                <tbody id="sales-history-results" class="divide-y divide-slate-100 text-sm">
+                  ${renderSalesHistoryRows(filteredSales)}
                 </tbody>
               </table>
             </div>
