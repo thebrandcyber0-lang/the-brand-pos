@@ -459,11 +459,15 @@
       try {
         CLOUD_SYNC.isSyncing = true;
         if (typeof render === 'function') render();
-        await fetch(CLOUD_SYNC.endpointUrl, {
+        const response = await fetch(CLOUD_SYNC.endpointUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'save_all', payload: buildSyncPayload() })
         });
+        const result = await response.json();
+        if (!response.ok || !result || result.ok !== true) {
+          throw new Error((result && result.error) || 'Cloud rejected the update.');
+        }
         CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function'
           ? getNowFormatted().full
           : new Date().toLocaleString();
@@ -500,21 +504,16 @@
         const sep = CLOUD_SYNC.endpointUrl.includes('?') ? '&' : '?';
         const url = `${CLOUD_SYNC.endpointUrl}${sep}action=load_all&storeId=${encodeURIComponent(CLOUD_SYNC.storeId)}&_t=${Date.now()}`;
         const res = await fetch(url);
+        if (!res.ok) throw new Error('Cloud download failed.');
         const data = await res.json();
 
         if (data && data.ok) {
-          if (Array.isArray(data.inventory)) {
-            state.inventory = mergeRecordsById(state.inventory, data.inventory);
-          }
-          if (Array.isArray(data.sales)) {
-            state.sales = mergeRecordsById(state.sales, data.sales);
-          }
-          if (Array.isArray(data.debts)) {
-            state.debts = mergeRecordsById(state.debts, data.debts, normalizeDebts);
-          }
-          if (Array.isArray(data.loyaltyCustomers)) {
-            state.loyaltyCustomers = mergeRecordsById(state.loyaltyCustomers, data.loyaltyCustomers);
-          }
+          // Cloud snapshots are authoritative. Do not merge an older device's
+          // local copy back into the freshly downloaded cloud records.
+          if (Array.isArray(data.inventory)) state.inventory = data.inventory;
+          if (Array.isArray(data.sales)) state.sales = data.sales;
+          if (Array.isArray(data.debts)) state.debts = normalizeDebts(data.debts);
+          if (Array.isArray(data.loyaltyCustomers)) state.loyaltyCustomers = data.loyaltyCustomers;
           if (typeof data.receiptFooter === 'string' && data.receiptFooter.trim() !== '') {
             state.receiptFooter = data.receiptFooter;
           }
