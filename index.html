@@ -478,36 +478,48 @@
 
     async function pushSyncToCloud(silent = true) {
       if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
-        return;
+        if (!silent) showToast('Cloud sync is not configured.', 'error');
+        return false;
       }
       if (!navigator.onLine) {
         if (!silent && typeof showToast === 'function') {
-          showToast('Offline: saved locally. Will sync when online.', 'error');
+          showToast('Offline: saved locally. Reconnect to sync the logo.', 'error');
         }
-        return;
+        return false;
       }
 
       try {
         CLOUD_SYNC.isSyncing = true;
+        const payload = buildSyncPayload();
         const response = await fetch(CLOUD_SYNC.endpointUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'save_all', payload: buildSyncPayload() })
+          body: JSON.stringify({ action: 'save_all', payload })
         });
-        const result = await response.json();
+
+        // Apps Script web apps can return a JSON error even when fetch itself succeeds.
+        const responseText = await response.text();
+        let result;
+        try { result = JSON.parse(responseText); }
+        catch (_) { throw new Error('Cloud returned a non-JSON response. Check the Apps Script deployment and permissions.'); }
+
         if (!response.ok || !result || result.ok !== true) {
-          throw new Error((result && result.error) || 'Cloud rejected the update.');
+          throw new Error((result && result.error) || `Cloud rejected the update (HTTP ${response.status}).`);
         }
+
         CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function'
           ? getNowFormatted().full
           : new Date().toLocaleString();
         if (!silent && typeof showToast === 'function') {
-          showToast('Synced changes safely without losing records.');
+          showToast('Logo and business data successfully synced to cloud.');
         }
-      } catch (_) {
+        return true;
+      } catch (err) {
+        console.error('Cloud sync failed:', err);
         if (!silent && typeof showToast === 'function') {
-          showToast('Cloud push failed; local data is safe.', 'error');
+          showToast(`Cloud sync failed: ${err.message || 'Unknown error'}. Logo remains saved on this device.`, 'error');
         }
+        return false;
       } finally {
         CLOUD_SYNC.isSyncing = false;
       }
@@ -1750,20 +1762,102 @@
       reader.readAsDataURL(file);
     }
 
-    function handleBrandLogoUpload(inputEl) {
+    async function handleBrandLogoUpload(inputEl) {
       const file = inputEl.files && inputEl.files[0];
       if (!file) return;
 
-      const reader = new FileReader();
-      reader.onload = function (ev) {
-        state.customLogoSrc = ev.target.result;
-        localStorage.setItem(STORAGE_KEYS.LOGO_URL, state.customLogoSrc);
+      if (!file.type || !file.type.startsWith('image/')) {
+        showToast('Please select a valid image file.', 'error');
+        inputEl.value = '';
+        return;
+      }
+
+      // Google Sheets cells have a 50,000-character limit. Sending the original
+      // camera/photo file as Base64 often exceeds that limit, so resize and
+      // compress the logo before including it in the cloud payload.
+      const compressLogoForCloud = (imageFile) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read the selected image.'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('The selected file is not a readable image.'));
+          img.onload = () => {
+            const maxDimension = 560;
+            const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return reject(new Error('Your browser could not process the logo image.'));
+
+            // Use a white background so transparent logos remain clean in printed documents.
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+            let quality = 0.76;
+            let dataUrl = canvas.toDataURL('image/jpeg', quality);
+            while (dataUrl.length > 42000 && quality > 0.42) {
+              quality -= 0.08;
+              dataUrl = canvas.toDataURL('image/jpeg', quality);
+            }
+
+            // Keep comfortably below the Google Sheets 50,000-character cell limit.
+            while (dataUrl.length > 42000 && canvas.width > 180 && canvas.height > 180) {
+              const smaller = document.createElement('canvas');
+              smaller.width = Math.max(180, Math.round(canvas.width * 0.82));
+              smaller.height = Math.max(180, Math.round(canvas.height * 0.82));
+              const smallerCtx = smaller.getContext('2d');
+              if (!smallerCtx) break;
+              smallerCtx.fillStyle = '#ffffff';
+              smallerCtx.fillRect(0, 0, smaller.width, smaller.height);
+              smallerCtx.drawImage(canvas, 0, 0, smaller.width, smaller.height);
+              canvas.width = smaller.width;
+              canvas.height = smaller.height;
+              const resizedCtx = canvas.getContext('2d');
+              resizedCtx.fillStyle = '#ffffff';
+              resizedCtx.fillRect(0, 0, canvas.width, canvas.height);
+              resizedCtx.drawImage(smaller, 0, 0);
+              dataUrl = canvas.toDataURL('image/jpeg', 0.58);
+            }
+
+            if (dataUrl.length > 42000) {
+              return reject(new Error('This image is too detailed to fit the cloud storage limit. Try a smaller logo image.'));
+            }
+            resolve(dataUrl);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(imageFile);
+      });
+
+      const previousLogo = state.customLogoSrc;
+      inputEl.disabled = true;
+      try {
+        showToast('Preparing and compressing business logo...');
+        const compressedLogo = await compressLogoForCloud(file);
+        state.customLogoSrc = compressedLogo;
+        localStorage.setItem(STORAGE_KEYS.LOGO_URL, compressedLogo);
         saveData(false);
-        pushSyncToCloud(false);
         render();
-        showToast('Business logo updated and sent to cloud for all devices.');
-      };
-      reader.readAsDataURL(file);
+
+        const synced = await pushSyncToCloud(false);
+        if (synced) {
+          showToast('Business logo saved and synced to cloud for all devices.');
+        } else {
+          showToast('Logo saved on this device, but cloud sync failed. Check the error and retry.', 'error');
+        }
+      } catch (err) {
+        console.error('Business logo upload failed:', err);
+        state.customLogoSrc = previousLogo;
+        localStorage.setItem(STORAGE_KEYS.LOGO_URL, previousLogo || '');
+        saveData(false);
+        render();
+        showToast(err.message || 'Could not upload the business logo.', 'error');
+      } finally {
+        inputEl.disabled = false;
+        inputEl.value = '';
+      }
     }
 
     function saveInventoryItem(e) {
