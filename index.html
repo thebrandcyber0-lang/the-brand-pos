@@ -101,6 +101,24 @@
       animation: riseUpBar 1.35s ease-in-out infinite;
     }
 
+    /* GitHub-style top processing indicator */
+    #tbc-top-progress {
+      position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 99999;
+      opacity: 0; pointer-events: none; transition: opacity 160ms ease;
+      background: rgba(219, 234, 254, 0.8);
+    }
+    #tbc-top-progress.active { opacity: 1; }
+    #tbc-top-progress .bar {
+      height: 100%; width: 35%; transform: translateX(-110%);
+      background: linear-gradient(90deg, #2563eb, #60a5fa, #1d4ed8);
+      box-shadow: 0 0 9px rgba(37, 99, 235, .65);
+      animation: tbc-progress-sweep 1.15s ease-in-out infinite;
+    }
+    @keyframes tbc-progress-sweep {
+      0% { transform: translateX(-110%); width: 28%; }
+      50% { width: 42%; }
+      100% { transform: translateX(390%); width: 28%; }
+    }
     /* Sidebar pointer confirmation gesture */
     .sidebar-nav-item {
       transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
@@ -495,7 +513,7 @@
       }
     }
 
-    async function pullSyncFromCloud(showNotification = false) {
+    async function pullSyncFromCloud(showNotification = false, showProgress = false) {
       // Keep background refreshes away from active forms so typed values are never lost.
       if (isUserEditingForm()) return;
       if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
@@ -511,6 +529,7 @@
         return;
       }
 
+      const finishProgress = showProgress ? beginTopProgress() : null;
       try {
         CLOUD_SYNC.isSyncing = true;
         const sep = CLOUD_SYNC.endpointUrl.includes('?') ? '&' : '?';
@@ -560,6 +579,7 @@
         }
       } finally {
         CLOUD_SYNC.isSyncing = false;
+        if (finishProgress) finishProgress();
       }
     }
 
@@ -616,6 +636,42 @@
     }
 
     let toastTimeout = null;
+    let tbcProgressTimer = null;
+    let tbcProgressCount = 0;
+    function beginTopProgress() {
+      let bar = document.getElementById('tbc-top-progress');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'tbc-top-progress';
+        bar.innerHTML = '<div class="bar"></div>';
+        document.body.appendChild(bar);
+      }
+      if (tbcProgressTimer) { clearTimeout(tbcProgressTimer); tbcProgressTimer = null; }
+      tbcProgressCount++;
+      bar.classList.add('active');
+      let finished = false;
+      return function finishTopProgress() {
+        if (finished) return;
+        finished = true;
+        tbcProgressCount = Math.max(0, tbcProgressCount - 1);
+        if (tbcProgressCount === 0) {
+          tbcProgressTimer = setTimeout(() => {
+            if (tbcProgressCount === 0) bar.classList.remove('active');
+          }, 220);
+        }
+      };
+    }
+
+    // Show the slim blue progress line briefly for ordinary button/menu actions.
+    // Longer operations keep it visible through their own beginTopProgress() call.
+    document.addEventListener('click', (event) => {
+      const control = event.target && event.target.closest
+        ? event.target.closest('button, [role="button"], a') : null;
+      if (!control || control.disabled || control.closest('#tbc-top-progress')) return;
+      const finish = beginTopProgress();
+      setTimeout(finish, 850);
+    }, true);
+
     function showToast(message, type = 'success') {
       state.toast = { message, type };
       render();
@@ -838,7 +894,7 @@
       // Refresh shared cloud data whenever ANY sidebar section is selected.
       // This also runs when the user clicks the tab that is already open.
       if (navigator.onLine && typeof pullSyncFromCloud === 'function') {
-        pullSyncFromCloud(false);
+        pullSyncFromCloud(false, true);
       }
     }
 
@@ -853,25 +909,30 @@
         return;
       }
 
-      const inputHash = await hashPassword(passInput);
-      const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
-      const universalHash = await hashPassword(BUSINESS_INFO.universalPassword);
+      const finishLoginProgress = beginTopProgress('Verifying password...');
+      try {
+        const inputHash = await hashPassword(passInput);
+        const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
+        const universalHash = await hashPassword(BUSINESS_INFO.universalPassword);
 
-      if (inputHash === storedHash || inputHash === universalHash) {
-        localStorage.setItem(STORAGE_KEYS.PASS_HASH, inputHash);
-        state.username = userInput;
-        state.isAuthenticated = true;
-        state.activeTab = 'checkout';
-        state.mobileNavOpen = false;
-        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
-        state.loginError = '';
-        state.showLoginPassword = false;
-        saveData();
-        render();
-        showToast(`Welcome back, ${state.username}!`);
-      } else {
-        state.loginError = 'Invalid administrator password. Please try again.';
-        render();
+        if (inputHash === storedHash || inputHash === universalHash) {
+          localStorage.setItem(STORAGE_KEYS.PASS_HASH, inputHash);
+          state.username = userInput;
+          state.isAuthenticated = true;
+          state.activeTab = 'checkout';
+          state.mobileNavOpen = false;
+          localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
+          state.loginError = '';
+          state.showLoginPassword = false;
+          saveData();
+          render();
+          showToast(`Welcome back, ${state.username}!`);
+        } else {
+          state.loginError = 'Invalid administrator password. Please try again.';
+          render();
+        }
+      } finally {
+        finishLoginProgress();
       }
     }
 
