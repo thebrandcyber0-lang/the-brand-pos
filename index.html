@@ -4079,6 +4079,20 @@
       `;
     }
 
+    function handleSalesSearchInput(input) {
+      const cursorStart = input.selectionStart;
+      const cursorEnd = input.selectionEnd;
+      state.salesSearch = input.value;
+      render();
+      const searchInput = document.getElementById('sales-history-search');
+      if (searchInput) {
+        searchInput.focus();
+        if (typeof cursorStart === 'number' && typeof cursorEnd === 'number') {
+          searchInput.setSelectionRange(cursorStart, cursorEnd);
+        }
+      }
+    }
+
     function renderSalesHistoryView() {
       const q = state.salesSearch.toLowerCase();
       const filteredSales = state.sales.filter(s =>
@@ -4096,9 +4110,10 @@
               <p class="text-xs text-slate-500">Complete audit log of every receipt issued at ${BUSINESS_INFO.name}</p>
             </div>
             <input
+              id="sales-history-search"
               type="text"
               value="${state.salesSearch}"
-              oninput="state.salesSearch = this.value; render();"
+              oninput="handleSalesSearchInput(this)"
               placeholder="Search receipt #, date, item, or M-PESA/Cash..."
               class="w-full sm:w-80 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
             />
