@@ -721,8 +721,10 @@
           state.username = savedUser || 'Admin';
         }
 
-        state.activeTab = 'checkout';
-        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
+        // Restore the last section the user was viewing instead of forcing Checkout.
+        const savedActiveTab = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB) || 'checkout';
+        const validTabs = ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings'];
+        state.activeTab = validTabs.includes(savedActiveTab) ? savedActiveTab : 'checkout';
 
         const savedInv = localStorage.getItem(STORAGE_KEYS.INVENTORY);
         state.inventory = savedInv ? JSON.parse(savedInv) : [];
@@ -3730,6 +3732,15 @@
       `;
     }
 
+    function handleDebtAction(action, debtId) {
+      if (!action) return;
+      if (action === 'pay') openDebtPaymentModal(debtId);
+      else if (action === 'edit') openEditDebtModal(debtId);
+      else if (action === 'history') openDebtHistoryModal(debtId);
+      else if (action === 'whatsapp') openWhatsAppImageModal(debtId, 'statement', null);
+      else if (action === 'sms') sendDebtReminder(debtId, 'sms');
+    }
+
     function renderDebtsView() {
       const q = state.debtSearch.toLowerCase();
       // Show only debtors with an outstanding balance. Cleared debt records
@@ -3867,38 +3878,19 @@
                           ${formatKES(d.balance)}
                         </td>
                         <td class="py-3 px-4 text-right whitespace-nowrap">
-                          <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
-                            <button
-                              onclick="openEditDebtModal('${d.id}')"
-                              title="Edit Debtor or Add More Items"
-                              class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
-                            >
-                              Edit / Add Items
-                            </button>
-                            <button
-                              onclick="openDebtHistoryModal('${d.id}')"
-                              title="View Full Date History"
-                              class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
-                            >
-                              History
-                            </button>
-                            <button
-                              onclick="openWhatsAppImageModal('${d.id}', 'statement', null)"
-                              title="Open WhatsApp options: send text or share statement image"
-                              class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                            >
-                              WhatsApp
-                            </button>
-                            <button onclick="sendDebtReminder('${d.id}', 'sms')" class="px-2.5 py-1.5 rounded-lg bg-slate-700 text-white text-[10px] font-extrabold cursor-pointer">SMS</button>
-                            ${d.balance > 0 ? `
-                              <button
-                                onclick="openDebtPaymentModal('${d.id}')"
-                                class="px-2.5 py-1.5 rounded-lg bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-bold cursor-pointer"
-                              >
-                                Pay
-                              </button>
-                            ` : `<span class="px-2 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">Cleared</span>`}
-                          </div>
+                          <select
+                            aria-label="More actions for ${d.customerName}"
+                            onchange="handleDebtAction(this.value, '${d.id}'); this.value = '';"
+                            class="w-11 h-10 px-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-lg font-bold text-center shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-brandBlue-500"
+                            title="More debtor actions"
+                          >
+                            <option value="" selected>＋</option>
+                            <option value="pay">Record Payment</option>
+                            <option value="edit">Edit / Add Items</option>
+                            <option value="history">View History</option>
+                            <option value="whatsapp">WhatsApp</option>
+                            <option value="sms">SMS</option>
+                          </select>
                         </td>
                       </tr>
                     `;
@@ -5136,14 +5128,14 @@
       `;
     }
 
-    let pageWasHidden = false;
+    // Returning to the browser refreshes shared data but preserves the selected section.
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { pageWasHidden = true; return; }
-      if (pageWasHidden && state.isAuthenticated) { state.activeTab = 'checkout'; state.mobileNavOpen = false; localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout'); render(); }
-      pageWasHidden = false;
+      if (!document.hidden && state.isAuthenticated && navigator.onLine && !CLOUD_SYNC.isSyncing) {
+        pullSyncFromCloud(false);
+      }
     });
     window.addEventListener('pageshow', () => {
-      if (state.isAuthenticated) { state.activeTab = 'checkout'; localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout'); render(); }
+      if (state.isAuthenticated && navigator.onLine && !CLOUD_SYNC.isSyncing) pullSyncFromCloud(false);
     });
     window.addEventListener('DOMContentLoaded', initApp);
   </script>
