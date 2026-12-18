@@ -518,10 +518,14 @@
           if (typeof data.receiptFooter === 'string' && data.receiptFooter.trim() !== '') {
             state.receiptFooter = data.receiptFooter;
           }
-          if (typeof data.customLogoSrc === 'string' && data.customLogoSrc.trim() !== '') {
+          // The cloud copy is authoritative so every device displays the same logo,
+          // including when the logo has intentionally been cleared.
+          if (Object.prototype.hasOwnProperty.call(data, 'customLogoSrc') && typeof data.customLogoSrc === 'string') {
             state.customLogoSrc = data.customLogoSrc;
-          } else if (typeof data.logoUrl === 'string' && data.logoUrl.trim() !== '') {
+            localStorage.setItem(STORAGE_KEYS.LOGO_URL, data.customLogoSrc);
+          } else if (typeof data.logoUrl === 'string') {
             state.customLogoSrc = data.logoUrl;
+            localStorage.setItem(STORAGE_KEYS.LOGO_URL, data.logoUrl);
           }
           if (typeof data.sharedPassHash === 'string' && data.sharedPassHash.length >= 32) {
             localStorage.setItem(STORAGE_KEYS.PASS_HASH, data.sharedPassHash);
@@ -839,6 +843,9 @@
         localStorage.setItem(STORAGE_KEYS.PASS_HASH, inputHash);
         state.username = userInput;
         state.isAuthenticated = true;
+        state.activeTab = 'checkout';
+        state.mobileNavOpen = false;
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
         state.loginError = '';
         state.showLoginPassword = false;
         saveData();
@@ -897,6 +904,9 @@
     function handleLogout() {
       closeBarcodeScanner();
       state.isAuthenticated = false;
+      state.activeTab = 'checkout';
+      state.mobileNavOpen = false;
+      localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
       state.showLoginPassword = false;
       state.loginError = '';
       localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'false');
@@ -1663,9 +1673,11 @@
       const reader = new FileReader();
       reader.onload = function (ev) {
         state.customLogoSrc = ev.target.result;
-        saveData();
+        localStorage.setItem(STORAGE_KEYS.LOGO_URL, state.customLogoSrc);
+        saveData(false);
+        pushSyncToCloud(false);
         render();
-        showToast('Business logo updated for documents.');
+        showToast('Business logo updated and sent to cloud for all devices.');
       };
       reader.readAsDataURL(file);
     }
@@ -4905,7 +4917,6 @@
                 <div class="text-[10px]">${BUSINESS_INFO.address}</div>
                 <div class="text-[10px]">Tel: ${BUSINESS_INFO.tel}</div>
                 <div class="text-[10px]">${BUSINESS_INFO.email}</div>
-                <div class="text-[10px] pt-1">Thank you for shopping with us</div>
               </div>
 
               <div class="mt-2.5 pt-2 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
@@ -4955,7 +4966,7 @@
               </div>
 
               <div class="mt-2 pt-2 border-t border-dashed border-slate-900 text-center space-y-0.5 text-[10px]">
-                <div>${state.receiptFooter}</div>
+                <div>Thank you for shopping with us</div>
                 <div>${r.receiptNo}</div>
               </div>
 
