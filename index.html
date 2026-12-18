@@ -445,6 +445,19 @@
       };
     }
 
+    // Do not let background synchronization rebuild or replace a form while
+    // the user is entering a payment, editing a debtor, or completing another form.
+    function isUserEditingForm() {
+      const active = document.activeElement;
+      const typingInField = !!active && (
+        active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT'
+      );
+      return typingInField || !!(
+        state.activeDebtModal || state.editDebtModalId || state.newDebtModalOpen ||
+        state.fridayQueueModalOpen || state.scannerOpen || state.activeDebtHistoryModal
+      );
+    }
+
     async function pushSyncToCloud(silent = true) {
       if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
         return;
@@ -458,7 +471,6 @@
 
       try {
         CLOUD_SYNC.isSyncing = true;
-        if (typeof render === 'function') render();
         const response = await fetch(CLOUD_SYNC.endpointUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -480,11 +492,12 @@
         }
       } finally {
         CLOUD_SYNC.isSyncing = false;
-        if (typeof render === 'function') render();
       }
     }
 
     async function pullSyncFromCloud(showNotification = false) {
+      // Keep background refreshes away from active forms so typed values are never lost.
+      if (isUserEditingForm()) return;
       if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
         if (showNotification && typeof showToast === 'function') {
           showToast('Paste your Apps Script /exec URL into CLOUD_SYNC.endpointUrl first.', 'error');
@@ -500,7 +513,6 @@
 
       try {
         CLOUD_SYNC.isSyncing = true;
-        if (typeof render === 'function') render();
         const sep = CLOUD_SYNC.endpointUrl.includes('?') ? '&' : '?';
         const url = `${CLOUD_SYNC.endpointUrl}${sep}action=load_all&storeId=${encodeURIComponent(CLOUD_SYNC.storeId)}&_t=${Date.now()}`;
         const res = await fetch(url);
@@ -548,7 +560,6 @@
         }
       } finally {
         CLOUD_SYNC.isSyncing = false;
-        if (typeof render === 'function') render();
       }
     }
 
@@ -3827,7 +3838,8 @@
               <input
                 type="text"
                 value="${state.debtSearch}"
-                oninput="state.debtSearch = this.value; render();"
+                oninput="state.debtSearch = this.value;"
+                onchange="render();"
                 placeholder="Search customer name, phone number, or items..."
                 class="w-full sm:w-96 px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
               />
