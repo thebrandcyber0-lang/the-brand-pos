@@ -787,7 +787,8 @@
 
       if (typeof pullSyncFromCloud === 'function') pullSyncFromCloud(false);
       window.addEventListener('online', () => { pullSyncFromCloud(false); pushSyncToCloud(true); });
-      setInterval(() => { if (navigator.onLine && !CLOUD_SYNC.isSyncing) pullSyncFromCloud(false); }, 120000);
+      // Refresh shared records frequently so other devices see changes without manual reload.
+      setInterval(() => { if (navigator.onLine && !CLOUD_SYNC.isSyncing) pullSyncFromCloud(false); }, 10000);
     }
 
     function saveData(shouldPush = true) {
@@ -821,6 +822,11 @@
       state.activeTab = tabId;
       state.mobileNavOpen = false;
       render();
+      // Refresh shared cloud data whenever ANY sidebar section is selected.
+      // This also runs when the user clicks the tab that is already open.
+      if (navigator.onLine && typeof pullSyncFromCloud === 'function') {
+        pullSyncFromCloud(false);
+      }
     }
 
     async function handleLogin(e) {
@@ -1581,6 +1587,11 @@
             ]
           });
         }
+        // Link this credit sale to its debtor record for live payment-status display.
+        const linkedDebt = existingDebt || state.debts.find(d =>
+          Array.isArray(d.ledger) && d.ledger.some(entry => entry.type === 'CHARGE' && entry.ref === receiptNo)
+        );
+        if (linkedDebt) saleRecord.debtId = linkedDebt.id;
       }
 
       saveData();
@@ -4090,22 +4101,36 @@
       );
     }
 
+    function getSalePaymentDisplay(sale) {
+      const isDebtSale = String(sale.paymentMethod || '').includes('Debt');
+      if (!isDebtSale) return { label: `${sale.paymentMethod}${sale.mpesaRef ? ` (${sale.mpesaRef})` : ''}`, cleared: false, partial: false };
+      const debt = state.debts.find(d => d.id === sale.debtId) || state.debts.find(d =>
+        (d.receiptNo && d.receiptNo === sale.receiptNo) ||
+        (Array.isArray(d.ledger) && d.ledger.some(entry => entry.type === 'CHARGE' && entry.ref === sale.receiptNo))
+      );
+      if (debt && Number(debt.balance) <= 0) return { label: 'Paid', cleared: true, partial: false };
+      if (debt && Number(debt.amountPaid) > 0) return { label: 'Debt · Partial', cleared: false, partial: true };
+      return { label: 'Debt', cleared: false, partial: false };
+    }
+
     function renderSalesHistoryRows(filteredSales) {
       if (!filteredSales.length) {
         return '<tr><td colspan="6" class="py-10 text-center text-slate-400 text-xs">No sales transactions recorded yet.</td></tr>';
       }
-      return filteredSales.map(s => `
+      return filteredSales.map(s => {
+        const paymentDisplay = getSalePaymentDisplay(s);
+        return `
         <tr class="hover:bg-slate-50/70">
           <td class="py-3 px-4 font-mono text-xs font-bold text-brandBlue-700">${s.receiptNo}</td>
           <td class="py-3 px-4 font-mono text-xs text-slate-500">${s.date} ${s.time}</td>
           <td class="py-3 px-4 text-xs text-slate-700">${s.items.map(i => `${i.qty}× ${i.name}`).join(', ')}</td>
           <td class="py-3 px-4">
             <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${
-              s.paymentMethod === 'M-PESA' ? 'bg-emerald-100 text-emerald-800' :
-              s.paymentMethod === 'Debt' ? 'bg-orange-100 text-brandOrange-700' :
+              paymentDisplay.cleared || s.paymentMethod === 'M-PESA' ? 'bg-emerald-100 text-emerald-800' :
+              paymentDisplay.partial || String(s.paymentMethod || '').includes('Debt') ? 'bg-orange-100 text-brandOrange-700' :
               'bg-blue-100 text-brandBlue-700'
             }">
-              ${s.paymentMethod}${s.mpesaRef ? ` (${s.mpesaRef})` : ''}
+              ${paymentDisplay.label}
             </span>
           </td>
           <td class="py-3 px-4 text-right font-mono font-extrabold text-slate-900">${formatKES(s.totalAmount)}</td>
@@ -4113,7 +4138,8 @@
             <button onclick="openReceiptById('${s.id}')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-brandOrange-500 hover:text-white text-xs font-bold transition cursor-pointer">View / Print</button>
           </td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     }
 
     function handleSalesSearchInput(input) {
