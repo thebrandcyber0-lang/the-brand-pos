@@ -3721,7 +3721,9 @@
 
     function renderDebtsView() {
       const q = state.debtSearch.toLowerCase();
-      const filteredDebts = state.debts.filter(d =>
+      // Show only debtors with an outstanding balance. Cleared debt records
+      // remain stored for payment acknowledgements and historical records.
+      const filteredDebts = state.debts.filter(d => Number(d.balance) > 0).filter(d =>
         d.customerName.toLowerCase().includes(q) || (d.phone && d.phone.includes(q)) || d.itemsSummary.toLowerCase().includes(q)
       );
 
