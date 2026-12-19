@@ -3385,6 +3385,7 @@
           <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-slate-100">
               <input
+                id="inventory-search"
                 type="text"
                 value="${state.invSearch}"
                 oninput="state.invSearch = this.value; render();"
@@ -3430,7 +3431,7 @@
                           ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-brandBlue-700">Service</span>`
                           : item.stock <= (item.lowStockAlert == null ? 10 : Number(item.lowStockAlert))
                             ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-700">Low</span>`
-                            : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700">${item.stock} ${item.unit}</span>`
+                            : `<span class="inline-flex items-center gap-1.5"><span class="font-mono text-xs text-slate-700">${item.stock}</span><span class="px-2 py-0.5 rounded-full border border-emerald-600 text-[10px] leading-4 font-bold text-emerald-700 bg-white">OK</span></span>`
                         }
                       </td>
                       <td class="py-3 px-4">
@@ -5311,6 +5312,11 @@
 
     function render() {
       const root = document.getElementById('app');
+      // Keep text inputs focused, including their caret position, after a render.
+      const active = document.activeElement;
+      const activeId = active && root.contains(active) ? active.id : '';
+      const selectionStart = active && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+      const selectionEnd = active && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
 
       if (!state.isAuthenticated) {
         root.innerHTML = renderLoginScreen();
@@ -5364,6 +5370,16 @@
           </div>
         ` : ''}
       `;
+
+      if (activeId) {
+        const restored = document.getElementById(activeId);
+        if (restored) {
+          restored.focus({ preventScroll: true });
+          if (selectionStart !== null && typeof restored.setSelectionRange === 'function') {
+            restored.setSelectionRange(selectionStart, selectionEnd);
+          }
+        }
+      }
     }
 
     // Returning to the browser refreshes shared data but preserves the selected section.
