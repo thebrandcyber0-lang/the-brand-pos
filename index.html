@@ -3428,10 +3428,9 @@
                       <td class="py-3 px-4 text-center">
                         ${!item.trackStock
                           ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-brandBlue-700">Service</span>`
-                          : `<div class="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${item.stock <= (item.lowStockAlert == null ? 10 : Number(item.lowStockAlert)) ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-700'}">${item.stock} ${item.unit}</span>
-                              ${item.stock <= (item.lowStockAlert == null ? 10 : Number(item.lowStockAlert)) ? '<span class="px-2 py-1 rounded-full text-[10px] font-bold border border-red-300 text-red-600 bg-white">Low</span>' : ''}
-                            </div>`
+                          : item.stock <= (item.lowStockAlert == null ? 10 : Number(item.lowStockAlert))
+                            ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-700">Low</span>`
+                            : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700">${item.stock} ${item.unit}</span>`
                         }
                       </td>
                       <td class="py-3 px-4">
