@@ -1435,7 +1435,7 @@
       const currentInCart = existing ? existing.qty : 0;
 
       if (item.trackStock && (currentInCart + qtyToAdd) > item.stock) {
-        showToast(`Only ${item.stock} ${item.unit} available in stock.`, 'error');
+        showToast(`Only ${item.stock} available in stock.`, 'error');
         return;
       }
 
