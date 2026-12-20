@@ -1085,9 +1085,9 @@
       };
       const receiptMarkup = source.innerHTML;
       const isThermal = mode === 'thermal';
-      const tailwindScript = isThermal
-        ? '<script src="https://cdn.tailwindcss.com"><\/script>'
-        : '';
+      // Load the same Tailwind utility styles in the print frame so the
+      // document layout matches the on-screen preview and downloaded PDF.
+      const tailwindScript = '<script src="https://cdn.tailwindcss.com"><\/script>';
       const printStyles = isThermal ? `
         <style id="receipt-print-style">
           @page { size: 80mm 200mm; margin: 0; }
@@ -1099,11 +1099,17 @@
           .no-print, button { display: none !important; }
           @media print { html, body, #printable-area { overflow: visible !important; } }
         </style>` : `
-        <style>
-          @page { size: A4 portrait; margin: 0; }
-          html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
-          #printable-area { width: 100% !important; padding: 12mm !important; box-sizing: border-box !important; }
+        <style id="a4-print-style">
+          @page { size: A4 portrait; margin: 8mm; }
+          *, *::before, *::after { box-sizing: border-box; }
+          html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; background: #fff !important; }
+          body { color: #0f172a; font-family: Arial, Helvetica, sans-serif; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+          #printable-area { width: 100% !important; max-width: none !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+          #a4-document-preview { width: 100% !important; max-width: none !important; margin: 0 !important; box-shadow: none !important; border: 0 !important; border-radius: 0 !important; }
           .no-print, button { display: none !important; }
+          table { width: 100% !important; border-collapse: collapse !important; }
+          tr, td, th { break-inside: avoid; }
+          @media print { html, body, #printable-area { overflow: visible !important; } }
         </style>`;
 
       frame.onload = () => {
@@ -1132,8 +1138,17 @@
             showToast('Printing could not be started.', 'error');
           }
         };
-        // Allow Tailwind CDN styles to finish applying before measuring the receipt.
-        setTimeout(launchPrint, isThermal ? 700 : 150);
+        // Wait for Tailwind to apply before opening the print dialog. This is
+        // essential for A4 documents as well as thermal receipts.
+        const tailwindReady = () => setTimeout(launchPrint, isThermal ? 700 : 700);
+        const tailwindConfig = doc.querySelector('script[src*="tailwindcss"]');
+        if (tailwindConfig && !win.tailwind) {
+          tailwindConfig.addEventListener('load', tailwindReady, { once: true });
+          tailwindConfig.addEventListener('error', tailwindReady, { once: true });
+          setTimeout(() => { if (!printInProgress) return; tailwindReady(); }, 1800);
+        } else {
+          tailwindReady();
+        }
         setTimeout(finishPrint, 30000);
       };
 
