@@ -450,6 +450,8 @@
       salesSearch: '',
       dailyFilterDate: new Date().toISOString().slice(0, 10),
       reportFilterDate: '',
+      reportFromDate: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10),
+      reportToDate: new Date().toISOString().slice(0, 10),
 
       // Documents Generator State
       docType: 'Invoice',
@@ -1061,7 +1063,7 @@
     // 5. THERMAL RECEIPT & DOCUMENT PRINTING / PDF EXPORT
     // =========================================================================
     let printInProgress = false;
-    function printElement(elementId, docTitle = '', mode = 'a4') {
+    function printElement(elementId, docTitle = '', mode = 'a4', orientation = 'portrait') {
       if (printInProgress) {
         showToast('A print job is already open. Complete or close it first.', 'error');
         return;
@@ -1114,7 +1116,7 @@
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>${String(docTitle || 'Print').replace(/[<>]/g, '')}</title>
             <style>
-              @page { size: A4 portrait; margin: 8mm; }
+              @page { size: A4 ${orientation}; margin: 8mm; }
               * { box-sizing: border-box; }
               html, body { margin: 0; padding: 0; width: 100%; background: #fff; }
               body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -1257,7 +1259,7 @@
       doc.close();
     }
 
-    function downloadElementAsPDF(elementId, fileName = 'Document') {
+    function downloadElementAsPDF(elementId, fileName = 'Document', orientation = 'portrait') {
       const source = document.getElementById(elementId);
       if (!source) {
         showToast('Document preview not found.', 'error');
@@ -1266,7 +1268,7 @@
 
       if (typeof html2pdf === 'undefined') {
         showToast('PDF library unavailable offline — opening Print/Save PDF dialog instead.', 'error');
-        printElement(elementId, fileName, 'a4');
+        printElement(elementId, fileName, 'a4', orientation);
         return;
       }
 
@@ -1276,14 +1278,14 @@
         filename: `${fileName}.pdf`,
         image: { type: 'jpeg', quality: 0.98 },
         html2canvas: { scale: 2, useCORS: true, logging: false },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        jsPDF: { unit: 'mm', format: 'a4', orientation }
       };
 
       html2pdf().set(opt).from(source).save().then(() => {
         showToast(`Downloaded ${fileName}.pdf!`);
       }).catch(() => {
         showToast('Could not generate PDF automatically. Opening Print dialog.', 'error');
-        printElement(elementId, fileName, 'a4');
+        printElement(elementId, fileName, 'a4', orientation);
       });
     }
 
@@ -4562,13 +4564,13 @@
                 />
               </div>
               <button
-                onclick="downloadElementAsPDF('daily-printable', 'Daily_Record_${selectedDate}')"
+                onclick="downloadElementAsPDF('daily-printable', 'Daily_Record_${selectedDate}', 'landscape')"
                 class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold shadow-sm cursor-pointer"
               >
                 Generate PDF
               </button>
               <button
-                onclick="printElement('daily-printable', 'Daily_Record_${selectedDate}', 'a4')"
+                onclick="printElement('daily-printable', 'Daily_Record_${selectedDate}', 'a4', 'landscape')"
                 class="px-4 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
               >
                 Print
@@ -4576,7 +4578,7 @@
             </div>
           </div>
 
-          <div id="daily-printable" class="space-y-6 bg-white p-5 sm:p-6 rounded-2xl border border-slate-200">
+          <div id="daily-printable" class="space-y-5 bg-white p-5 rounded-2xl border border-slate-200" style="width:100%; max-width:none;">
             <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
               <div class="flex items-center gap-3">
                 ${BrandLogoSVG("w-12 h-12 shrink-0")}
@@ -4653,190 +4655,169 @@
     }
 
     function renderReportsView() {
-      const selectedDate = state.reportFilterDate;
-      const filteredSales = selectedDate
-        ? state.sales.filter(s => s.isoDate === selectedDate)
-        : state.sales;
+      const fromDate = state.reportFromDate || '';
+      const toDate = state.reportToDate || '';
+      const filteredSales = state.sales.filter(s =>
+        (!fromDate || s.isoDate >= fromDate) && (!toDate || s.isoDate <= toDate)
+      );
 
-      const totalRevenue = filteredSales.reduce((sum, s) => sum + s.totalAmount, 0);
-      const cashRev = filteredSales.filter(s => s.paymentMethod === 'Cash').reduce((sum, s) => sum + s.totalAmount, 0);
-      const mpesaRev = filteredSales.filter(s => s.paymentMethod === 'M-PESA').reduce((sum, s) => sum + s.totalAmount, 0);
-      const debtRev = filteredSales.filter(s => s.paymentMethod === 'Debt').reduce((sum, s) => sum + s.totalAmount, 0);
+      const salesMade = filteredSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const incomeReceived = filteredSales
+        .filter(s => s.paymentMethod !== 'Debt')
+        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const onDebt = filteredSales
+        .filter(s => s.paymentMethod === 'Debt')
+        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const costOfGoods = filteredSales.reduce((sum, s) =>
+        sum + Math.max(0, Number(s.totalAmount || 0) - Number(s.totalProfit || 0)), 0);
+      const grossProfit = filteredSales.reduce((sum, s) => sum + Number(s.totalProfit || 0), 0);
+      const grossMargin = salesMade > 0 ? (grossProfit / salesMade) * 100 : 0;
+      const allDebtsOutstanding = (state.debts || []).reduce((sum, d) =>
+        sum + Math.max(0, Number(d.balance ?? d.amountDue ?? d.amount ?? d.totalAmount ?? 0)), 0);
+      const orderCount = filteredSales.length;
+      const itemCount = filteredSales.reduce((sum, s) =>
+        sum + (s.items || []).reduce((n, item) => n + Number(item.qty || 0), 0), 0);
 
-      const itemMap = {};
+      const dailyTotals = {};
       filteredSales.forEach(s => {
-        s.items.forEach(i => {
-          if (!itemMap[i.name]) itemMap[i.name] = { name: i.name, qty: 0, rev: 0 };
-          itemMap[i.name].qty += i.qty;
-          itemMap[i.name].rev += i.total;
-        });
+        dailyTotals[s.isoDate] = (dailyTotals[s.isoDate] || 0) + Number(s.totalAmount || 0);
       });
-      const topItems = Object.values(itemMap).sort((a, b) => b.rev - a.rev).slice(0, 8);
+      const trendDates = Object.keys(dailyTotals).sort();
+      const maxTrendVal = Math.max(1, ...trendDates.map(d => dailyTotals[d]));
 
-      const pct = (val) => totalRevenue > 0 ? Math.round((val / totalRevenue) * 100) : 0;
-      const cashPct = pct(cashRev);
-      const mpesaPct = pct(mpesaRev);
-      const debtPct = totalRevenue > 0 ? Math.max(0, 100 - cashPct - mpesaPct) : 0;
-
-      const dateTotals = {};
-      state.sales.forEach(s => {
-        dateTotals[s.isoDate] = (dateTotals[s.isoDate] || 0) + s.totalAmount;
-      });
-      const trendDates = Object.keys(dateTotals).sort().slice(-7);
-      const maxTrendVal = Math.max(1, ...trendDates.map(d => dateTotals[d]));
+      const productMap = {};
+      const categoryMap = {};
+      filteredSales.forEach(s => (s.items || []).forEach(item => {
+        const name = item.name || 'Uncategorised item';
+        const inventoryItem = (state.inventory || []).find(p =>
+          String(p.name || '').toLowerCase() === String(name).toLowerCase()
+        );
+        const category = inventoryItem?.category || item.category || 'Other';
+        const qty = Number(item.qty || 0);
+        const revenue = Number(item.total ?? (qty * Number(item.price || 0)));
+        const unitCost = Number(inventoryItem?.purchasePrice ?? inventoryItem?.costPrice ?? item.purchasePrice ?? item.costPrice ?? 0);
+        const profit = revenue - (unitCost * qty);
+        if (!productMap[name]) productMap[name] = { name, qty: 0, revenue: 0, profit: 0 };
+        productMap[name].qty += qty;
+        productMap[name].revenue += revenue;
+        productMap[name].profit += profit;
+        if (!categoryMap[category]) categoryMap[category] = { name: category, qty: 0, revenue: 0, profit: 0 };
+        categoryMap[category].qty += qty;
+        categoryMap[category].revenue += revenue;
+        categoryMap[category].profit += profit;
+      }));
+      const productRows = Object.values(productMap).sort((a, b) => b.revenue - a.revenue).slice(0, 12);
+      const categoryRows = Object.values(categoryMap).sort((a, b) => b.revenue - a.revenue);
+      const fmt = value => `KES ${formatKES(value)}`;
+      const metric = (label, value, accent = 'brandOrange') => `
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 relative overflow-hidden">
+          <div class="absolute right-0 top-0 bottom-0 w-1 bg-${accent}-500"></div>
+          <p class="text-[11px] text-slate-400 font-medium">${label}</p>
+          <p class="text-lg font-extrabold text-brandBlue-900 mt-1">${value}</p>
+        </div>`;
 
       return `
-        <div class="space-y-6">
+        <div class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-4 no-print">
             <div>
-              <h2 class="text-2xl font-extrabold text-slate-900">Business Performance Reports</h2>
-              <p class="text-xs text-slate-500">Visual pie/donut & bar charts with exact-date filtering and PDF export</p>
+              <h2 class="text-2xl font-extrabold text-slate-900">Reports</h2>
+              <p class="text-xs text-slate-500">Sales, income, costs and profitability for the selected period</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2.5">
-              <div class="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
-                <span class="text-xs font-bold text-slate-500">Exact Date:</span>
-                <input
-                  type="date"
-                  value="${selectedDate}"
-                  onchange="state.reportFilterDate = this.value; render();"
-                  class="text-sm font-mono font-bold text-brandBlue-700 focus:outline-none"
-                />
-                ${selectedDate ? `
-                  <button
-                    onclick="state.reportFilterDate = ''; render();"
-                    class="text-[11px] font-bold text-brandOrange-600 hover:underline ml-1 cursor-pointer"
-                  >
-                    All Dates
-                  </button>
-                ` : ''}
-              </div>
-              <button
-                onclick="downloadElementAsPDF('report-printable', 'Sales_Report_${selectedDate || 'All_Dates'}')"
-                class="px-4 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold shadow-sm cursor-pointer"
-              >
-                Generate PDF
-              </button>
-              <button
-                onclick="printElement('report-printable', 'Sales_Report_${selectedDate || 'All_Dates'}', 'a4')"
-                class="px-4 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
-              >
-                Print
-              </button>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="text-[11px] font-semibold text-slate-500">From
+                <input type="date" value="${fromDate}" onchange="state.reportFromDate=this.value; state.reportFilterDate='';"
+                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs" />
+              </label>
+              <label class="text-[11px] font-semibold text-slate-500">To
+                <input type="date" value="${toDate}" onchange="state.reportToDate=this.value; state.reportFilterDate='';"
+                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs" />
+              </label>
+              <button onclick="render();"
+                class="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold">Run report</button>
+              <button onclick="downloadElementAsPDF('report-printable','Business_Report_${fromDate || 'All'}_to_${toDate || 'All'}','landscape')"
+                class="px-4 py-2 rounded-lg bg-brandOrange-500 text-white text-xs font-extrabold">Download PDF</button>
             </div>
           </div>
 
-          <div id="report-printable" class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-6">
-            <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
-              <div class="flex items-center gap-3">
-                ${BrandLogoSVG("w-12 h-12 shrink-0")}
-                <div>
-                  <h3 class="text-lg font-extrabold text-brandBlue-700 uppercase">${BUSINESS_INFO.name}</h3>
-                  <p class="text-xs text-slate-500">${BUSINESS_INFO.location} · ${BUSINESS_INFO.address}</p>
-                </div>
+          <div id="report-printable" class="bg-slate-50 p-4 sm:p-5 rounded-2xl space-y-4">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <h3 class="text-xl font-extrabold text-brandBlue-900">Business Performance Report</h3>
+                <p class="text-xs text-slate-500">${BUSINESS_INFO.name} · ${BUSINESS_INFO.location}</p>
               </div>
-              <div class="text-right">
-                <span class="text-xs font-extrabold uppercase text-brandOrange-600">Performance Report</span>
-                <p class="font-mono text-xs font-bold text-slate-700">Period: ${selectedDate || 'All Recorded Dates'}</p>
+              <div class="text-right text-xs text-slate-500">
+                <p class="font-bold text-brandBlue-900">REPORT PERIOD</p>
+                <p>${fromDate || 'Beginning'} to ${toDate || 'Present'}</p>
               </div>
             </div>
-
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-5">
-                <h3 class="font-extrabold text-slate-900 text-base">Payment Channel Share (Pie Chart)</h3>
-                <div class="flex flex-col sm:flex-row items-center gap-6">
-                  <div class="relative w-40 h-40 shrink-0 rounded-full shadow-inner flex items-center justify-center"
-                    style="background: ${
-                      totalRevenue > 0
-                        ? `conic-gradient(#004aad 0% ${cashPct}%, #10b981 ${cashPct}% ${cashPct + mpesaPct}%, #f37021 ${cashPct + mpesaPct}% 100%)`
-                        : '#e2e8f0'
-                    };"
-                  >
-                    <div class="w-24 h-24 rounded-full bg-white flex flex-col items-center justify-center text-center shadow-xs px-1">
-                      <span class="text-[10px] font-bold uppercase text-slate-400">Total</span>
-                      <span class="text-xs font-extrabold font-mono text-slate-900">KES ${formatKES(totalRevenue)}</span>
-                    </div>
-                  </div>
-
-                  <div class="flex-1 w-full space-y-3">
-                    <div class="flex items-center justify-between text-xs bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span class="flex items-center gap-2 font-bold text-slate-700">
-                        <span class="w-3 h-3 rounded-full bg-brandBlue-600"></span> Cash (${cashPct}%)
-                      </span>
-                      <span class="font-mono font-bold text-brandBlue-700">KES ${formatKES(cashRev)}</span>
-                    </div>
-                    <div class="flex items-center justify-between text-xs bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span class="flex items-center gap-2 font-bold text-slate-700">
-                        <span class="w-3 h-3 rounded-full bg-emerald-500"></span> M-PESA (${mpesaPct}%)
-                      </span>
-                      <span class="font-mono font-bold text-emerald-700">KES ${formatKES(mpesaRev)}</span>
-                    </div>
-                    <div class="flex items-center justify-between text-xs bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span class="flex items-center gap-2 font-bold text-slate-700">
-                        <span class="w-3 h-3 rounded-full bg-brandOrange-500"></span> Credit/Debt (${debtPct}%)
-                      </span>
-                      <span class="font-mono font-bold text-brandOrange-600">KES ${formatKES(debtRev)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200 flex flex-col justify-between">
-                <h3 class="font-extrabold text-slate-900 text-base mb-4">Daily Sales Trend (Bar Chart)</h3>
-                ${trendDates.length === 0 ? `
-                  <p class="text-xs text-slate-400 py-12 text-center">Record sales to view daily revenue bar graphs.</p>
-                ` : `
-                  <div class="h-44 flex items-end justify-around gap-2 pt-6 pb-2 px-2 bg-white rounded-xl border border-slate-200">
-                    ${trendDates.map(d => {
-                      const val = dateTotals[d];
-                      const barPct = Math.max(8, Math.round((val / maxTrendVal) * 100));
-                      return `
-                        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
-                          <span class="text-[9px] font-mono font-bold text-slate-600">${Math.round(val)}</span>
-                          <div class="w-full max-w-[34px] rounded-t-lg bg-gradient-to-t from-brandBlue-600 to-brandOrange-500 transition-all" style="height: ${barPct}%"></div>
-                          <span class="text-[10px] font-mono text-slate-500">${d.slice(5)}</span>
-                        </div>
-                      `;
-                    }).join('')}
-                  </div>
-                `}
-              </div>
+            <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-[10px] text-slate-500">
+              Income received excludes credit sales. Credit sales are shown separately as on-debt sales.
             </div>
 
-            <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200">
-              <h3 class="font-extrabold text-slate-900 text-base mb-4">Top Selling Items & Cyber Services</h3>
-              ${topItems.length === 0 ? `
-                <p class="text-xs text-slate-400 py-8 text-center">No sales recorded for this period.</p>
-              ` : `
-                <div class="space-y-2.5">
-                  ${topItems.map((item, idx) => {
-                    const topMax = topItems[0].rev || 1;
-                    const itemPct = Math.max(6, Math.round((item.rev / topMax) * 100));
-                    return `
-                      <div class="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
-                        <div class="flex items-center justify-between">
-                          <div class="flex items-center gap-3">
-                            <span class="w-6 h-6 rounded-full bg-brandBlue-600 text-white text-xs font-bold flex items-center justify-center">${idx + 1}</span>
-                            <div>
-                              <p class="text-xs font-bold text-slate-900">${item.name}</p>
-                              <p class="text-[11px] text-slate-500">${item.qty} units sold</p>
-                            </div>
-                          </div>
-                          <span class="font-mono font-bold text-xs text-brandBlue-700">KES ${formatKES(item.rev)}</span>
-                        </div>
-                        <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div class="h-full bg-brandOrange-500 rounded-full" style="width: ${itemPct}%"></div>
-                        </div>
-                      </div>
-                    `;
+            <div class="grid grid-cols-4 gap-3">
+              ${metric('Income received', fmt(incomeReceived), 'brandOrange')}
+              ${metric('Cost of goods', fmt(costOfGoods), 'brandOrange')}
+              ${metric('Gross profit', fmt(grossProfit), 'brandOrange')}
+              ${metric('Gross margin', `${grossMargin.toFixed(1)}%`, 'brandOrange')}
+              ${metric('Sales made', fmt(salesMade), 'brandBlue')}
+              ${metric('On debt (this period)', fmt(onDebt), 'brandBlue')}
+              ${metric('All debts outstanding', fmt(allDebtsOutstanding), 'brandBlue')}
+              ${metric('Orders / items', `${orderCount} / ${itemCount}`, 'brandOrange')}
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-xl p-3">
+              <h3 class="text-xs font-bold text-slate-700 mb-2">Sales trend</h3>
+              ${trendDates.length ? `
+                <div class="h-28 flex items-end gap-2 border-b border-slate-200 px-2">
+                  ${trendDates.map(d => {
+                    const val = dailyTotals[d];
+                    const height = Math.max(5, Math.round((val / maxTrendVal) * 100));
+                    return `<div class="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1">
+                      <span class="text-[8px] text-slate-500">${Math.round(val)}</span>
+                      <div class="w-full max-w-8 rounded-t bg-brandOrange-400" style="height:${height}%"></div>
+                      <span class="text-[8px] text-slate-500">${d.slice(5)}</span>
+                    </div>`;
                   }).join('')}
-                </div>
-              `}
+                </div>` : `<p class="text-xs text-slate-400 py-6 text-center">No sales recorded for this period.</p>`}
             </div>
 
-            <div class="pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-              <span>${BUSINESS_INFO.name}</span>
-              <span class="font-mono live-clock-text">${state.liveClock}</span>
-              <span class="font-mono font-semibold">Page 1 of 1</span>
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <h3 class="text-xs font-bold text-slate-800 mb-2">Product profitability</h3>
+                <div class="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                  <table class="w-full text-[9px] text-left">
+                    <thead class="bg-blue-50 text-brandBlue-900"><tr>
+                      <th class="p-2">Product</th><th class="p-2 text-right">Sold</th>
+                      <th class="p-2 text-right">Revenue</th><th class="p-2 text-right">Profit*</th><th class="p-2 text-right">Margin</th>
+                    </tr></thead>
+                    <tbody>${productRows.map(p => `<tr class="border-t border-slate-100">
+                      <td class="p-2 font-semibold">${p.name}</td><td class="p-2 text-right">${p.qty}</td>
+                      <td class="p-2 text-right">${formatKES(p.revenue)}</td><td class="p-2 text-right">${formatKES(p.profit)}</td>
+                      <td class="p-2 text-right">${p.revenue ? ((p.profit/p.revenue)*100).toFixed(1) : '0.0'}%</td>
+                    </tr>`).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">No product sales in this period.</td></tr>`}</tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <h3 class="text-xs font-bold text-slate-800 mb-2">Category profitability</h3>
+                <div class="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                  <table class="w-full text-[9px] text-left">
+                    <thead class="bg-blue-50 text-brandBlue-900"><tr>
+                      <th class="p-2">Category</th><th class="p-2 text-right">Sold</th>
+                      <th class="p-2 text-right">Revenue</th><th class="p-2 text-right">Profit*</th><th class="p-2 text-right">Margin</th>
+                    </tr></thead>
+                    <tbody>${categoryRows.map(p => `<tr class="border-t border-slate-100">
+                      <td class="p-2 font-semibold">${p.name}</td><td class="p-2 text-right">${p.qty}</td>
+                      <td class="p-2 text-right">${formatKES(p.revenue)}</td><td class="p-2 text-right">${formatKES(p.profit)}</td>
+                      <td class="p-2 text-right">${p.revenue ? ((p.profit/p.revenue)*100).toFixed(1) : '0.0'}%</td>
+                    </tr>`).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">No category sales in this period.</td></tr>`}</tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <p class="text-[9px] text-slate-400">*Product and category profit is estimated from the current inventory purchase cost where available. Overall gross profit uses the recorded sale profit.</p>
+            <div class="pt-2 border-t border-slate-200 flex justify-between text-[9px] text-slate-500">
+              <span>${BUSINESS_INFO.name}</span><span>Generated ${new Date().toLocaleString()}</span><span>Page 1</span>
             </div>
           </div>
         </div>
