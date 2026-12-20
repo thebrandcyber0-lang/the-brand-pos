@@ -4729,16 +4729,30 @@
         const category = inventoryItem?.category || item.category || 'Other';
         const qty = Number(item.qty || 0);
         const revenue = Number(item.total ?? (qty * Number(item.price || 0)));
-        const unitCost = Number(inventoryItem?.purchasePrice ?? inventoryItem?.costPrice ?? item.purchasePrice ?? item.costPrice ?? 0);
-        const profit = revenue - (unitCost * qty);
-        if (!productMap[name]) productMap[name] = { name, qty: 0, revenue: 0, profit: 0 };
+        // Only calculate item profitability when a real purchase cost is recorded.
+        // Missing cost must never be treated as zero (which falsely produces 100% margin).
+        const rawUnitCost = inventoryItem?.purchasePrice ?? inventoryItem?.costPrice ?? item.purchasePrice ?? item.costPrice;
+        const unitCost = Number(rawUnitCost);
+        const hasCost = rawUnitCost !== undefined && rawUnitCost !== null && rawUnitCost !== '' && Number.isFinite(unitCost) && unitCost > 0;
+        const profit = hasCost ? revenue - (unitCost * qty) : null;
+        if (!productMap[name]) productMap[name] = { name, qty: 0, revenue: 0, profit: 0, costKnownRevenue: 0, hasMissingCost: false };
         productMap[name].qty += qty;
         productMap[name].revenue += revenue;
-        productMap[name].profit += profit;
-        if (!categoryMap[category]) categoryMap[category] = { name: category, qty: 0, revenue: 0, profit: 0 };
+        if (hasCost) {
+          productMap[name].profit += profit;
+          productMap[name].costKnownRevenue += revenue;
+        } else {
+          productMap[name].hasMissingCost = true;
+        }
+        if (!categoryMap[category]) categoryMap[category] = { name: category, qty: 0, revenue: 0, profit: 0, costKnownRevenue: 0, hasMissingCost: false };
         categoryMap[category].qty += qty;
         categoryMap[category].revenue += revenue;
-        categoryMap[category].profit += profit;
+        if (hasCost) {
+          categoryMap[category].profit += profit;
+          categoryMap[category].costKnownRevenue += revenue;
+        } else {
+          categoryMap[category].hasMissingCost = true;
+        }
       }));
       const productRows = Object.values(productMap).sort((a, b) => b.revenue - a.revenue).slice(0, 12);
       const categoryRows = Object.values(categoryMap).sort((a, b) => b.revenue - a.revenue);
@@ -4849,7 +4863,7 @@
                     <tbody>${productRows.map(p => `<tr class="border-t border-slate-100">
                       <td class="p-2 font-semibold">${p.name}</td><td class="p-2 text-right">${p.qty}</td>
                       <td class="p-2 text-right">${formatKES(p.revenue)}</td><td class="p-2 text-right">${formatKES(p.profit)}</td>
-                      <td class="p-2 text-right">${p.revenue ? ((p.profit/p.revenue)*100).toFixed(1) : '0.0'}%</td>
+                      <td class="p-2 text-right">${p.costKnownRevenue > 0 ? ((p.profit/p.costKnownRevenue)*100).toFixed(1) + '%' : 'N/A'}</td>
                     </tr>`).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">No product sales in this period.</td></tr>`}</tbody>
                   </table>
                 </div>
@@ -4865,7 +4879,7 @@
                     <tbody>${categoryRows.map(p => `<tr class="border-t border-slate-100">
                       <td class="p-2 font-semibold">${p.name}</td><td class="p-2 text-right">${p.qty}</td>
                       <td class="p-2 text-right">${formatKES(p.revenue)}</td><td class="p-2 text-right">${formatKES(p.profit)}</td>
-                      <td class="p-2 text-right">${p.revenue ? ((p.profit/p.revenue)*100).toFixed(1) : '0.0'}%</td>
+                      <td class="p-2 text-right">${p.costKnownRevenue > 0 ? ((p.profit/p.costKnownRevenue)*100).toFixed(1) + '%' : 'N/A'}</td>
                     </tr>`).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">No category sales in this period.</td></tr>`}</tbody>
                   </table>
                 </div>
@@ -4902,7 +4916,7 @@
               </div>
               <p class="text-[12px] text-slate-400">Debt taken and repayments are calculated from each customer's debt ledger within the selected date range. Current balance is the latest outstanding balance.</p>
             </section>
-            <p class="text-[12px] text-slate-400">*Product and category profit is estimated from the current inventory purchase cost where available. Overall gross profit uses the recorded sale profit.</p>
+            <p class="text-[12px] text-slate-400">*Product and category profit margins use recorded purchase costs only. N/A means purchase cost is missing; update the product's purchase price to calculate its margin. Overall gross profit uses the recorded sale profit.</p>
             <div class="pt-2 border-t border-slate-200 flex justify-between text-[12px] text-slate-500">
               <span>${BUSINESS_INFO.name}</span><span>Generated ${new Date().toLocaleString()}</span><span>Page 1</span>
             </div>
