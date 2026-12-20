@@ -5042,15 +5042,15 @@
                   </div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100 text-xs">
+                <div class="doc-client-terms-panel" style="display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important; column-gap:16px !important; align-items:start !important; width:100% !important; background:#f8fafc !important; padding:16px !important; border:1px solid #e2e8f0 !important; border-radius:16px !important; font-size:12px !important; box-sizing:border-box !important;">
                   <div>
                     <p class="text-[10px] font-bold uppercase text-slate-400">${isDeliveryNote ? 'Deliver To' : 'Billed To'}</p>
                     <p id="doc-preview-client-name" class="font-bold text-slate-900 text-sm mt-0.5">${state.docClientName || 'Client / Customer Name'}</p>
                     <p id="doc-preview-client-contact" class="text-slate-600 mt-0.5">${state.docClientContact || 'Phone / Address'}</p>
                   </div>
-                  <div class="sm:text-right">
+                  <div style="text-align:right !important; min-width:0 !important;">
                     <p class="text-[10px] font-bold uppercase text-slate-400">Notes / Terms</p>
-                    <p id="doc-preview-notes" class="text-slate-700 mt-0.5">${state.docNotes || '—'}</p>
+                    <p id="doc-preview-notes" class="text-slate-700 mt-0.5" style="text-align:right !important; line-height:1.4 !important; overflow-wrap:anywhere !important;">${state.docNotes || '—'}</p>
                   </div>
                 </div>
 
