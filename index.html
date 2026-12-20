@@ -1083,10 +1083,30 @@
         if (frame.parentNode) frame.parentNode.removeChild(frame);
         printInProgress = false;
       };
-      const receiptMarkup = source.innerHTML;
       const isThermal = mode === 'thermal';
-      // Load the same Tailwind utility styles in the print frame so the
-      // document layout matches the on-screen preview and downloaded PDF.
+      // Freeze the exact on-screen appearance into inline styles before moving
+      // the document into the print frame. This avoids differences caused by
+      // Tailwind breakpoints, missing app stylesheets, and iframe viewport size.
+      const printClone = source.cloneNode(true);
+      if (!isThermal) {
+        const originalNodes = [source, ...source.querySelectorAll('*')];
+        const clonedNodes = [printClone, ...printClone.querySelectorAll('*')];
+        originalNodes.forEach((node, index) => {
+          const target = clonedNodes[index];
+          if (!target) return;
+          const computed = window.getComputedStyle(node);
+          let inlineCss = '';
+          for (let i = 0; i < computed.length; i++) {
+            const property = computed[i];
+            inlineCss += `${property}:${computed.getPropertyValue(property)};`;
+          }
+          target.setAttribute('style', `${target.getAttribute('style') || ''};${inlineCss}`);
+        });
+      }
+      const receiptMarkup = isThermal ? source.innerHTML : printClone.outerHTML;
+      // Keep the same page geometry as html2pdf (A4 with 8mm margins).
+      const sharedHeadStyles = [...document.head.querySelectorAll('link[rel="stylesheet"], style')]
+        .map(node => node.outerHTML).join('');
       const tailwindScript = '<script src="https://cdn.tailwindcss.com"><\/script>';
       const printStyles = isThermal ? `
         <style id="receipt-print-style">
@@ -1154,7 +1174,7 @@
 
       const doc = frame.contentDocument;
       doc.open();
-      doc.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${String(docTitle || 'Print').replace(/[<>]/g, '')}</title>${tailwindScript}${printStyles}</head><body><div id="printable-area">${receiptMarkup}</div></body></html>`);
+      doc.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${String(docTitle || 'Print').replace(/[<>]/g, '')}</title>${tailwindScript}${sharedHeadStyles}${printStyles}</head><body><div id="printable-area">${receiptMarkup}</div></body></html>`);
       doc.close();
     }
 
