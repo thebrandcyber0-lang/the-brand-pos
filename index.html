@@ -300,6 +300,20 @@
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+  <style id="pdf-pagination-and-readability">
+    .pdf-keep-together,
+    #report-printable table,
+    #report-printable thead,
+    #report-printable tr {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+    #report-printable th,
+    #report-printable td {
+      line-height: 1.35 !important;
+    }
+  </style>
 </head>
 <body class="antialiased selection:bg-brandOrange-500 selection:text-white">
   <div id="app"></div>
@@ -1278,6 +1292,10 @@
         filename: `${fileName}.pdf`,
         image: { type: 'jpeg', quality: 0.98 },
         html2canvas: { scale: 2, useCORS: true, logging: false },
+        pagebreak: {
+          mode: ['css', 'legacy'],
+          avoid: ['table', 'thead', 'tr', '.pdf-keep-together']
+        },
         jsPDF: { unit: 'mm', format: 'a4', orientation }
       };
 
@@ -4749,7 +4767,7 @@
       const metric = (label, value, accent = 'brandOrange') => `
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 relative overflow-hidden">
           <div class="absolute right-0 top-0 bottom-0 w-1 bg-${accent}-500"></div>
-          <p class="text-[11px] text-slate-400 font-medium">${label}</p>
+          <p class="text-[12px] text-slate-400 font-medium">${label}</p>
           <p class="text-lg font-extrabold text-brandBlue-900 mt-1">${value}</p>
         </div>`;
 
@@ -4758,21 +4776,21 @@
           <div class="flex flex-wrap items-center justify-between gap-4 no-print">
             <div>
               <h2 class="text-2xl font-extrabold text-slate-900">Reports</h2>
-              <p class="text-xs text-slate-500">Sales, income, costs and profitability for the selected period</p>
+              <p class="text-sm text-slate-500">Sales, income, costs and profitability for the selected period</p>
             </div>
             <div class="flex flex-wrap items-end gap-2">
-              <label class="text-[11px] font-semibold text-slate-500">From
+              <label class="text-[12px] font-semibold text-slate-500">From
                 <input type="date" value="${fromDate}" onchange="state.reportFromDate=this.value; state.reportFilterDate='';"
-                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs" />
+                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm" />
               </label>
-              <label class="text-[11px] font-semibold text-slate-500">To
+              <label class="text-[12px] font-semibold text-slate-500">To
                 <input type="date" value="${toDate}" onchange="state.reportToDate=this.value; state.reportFilterDate='';"
-                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs" />
+                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm" />
               </label>
               <button onclick="render();"
-                class="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold">Run report</button>
+                class="px-4 py-2 rounded-lg bg-slate-800 text-white text-sm font-bold">Run report</button>
               <button onclick="downloadElementAsPDF('report-printable','Business_Report_${fromDate || 'All'}_to_${toDate || 'All'}','landscape')"
-                class="px-4 py-2 rounded-lg bg-brandOrange-500 text-white text-xs font-extrabold">Download PDF</button>
+                class="px-4 py-2 rounded-lg bg-brandOrange-500 text-white text-sm font-extrabold">Download PDF</button>
             </div>
           </div>
 
@@ -4780,14 +4798,14 @@
             <div class="flex items-center justify-between gap-4">
               <div>
                 <h3 class="text-xl font-extrabold text-brandBlue-900">Business Performance Report</h3>
-                <p class="text-xs text-slate-500">${BUSINESS_INFO.name} · ${BUSINESS_INFO.location}</p>
+                <p class="text-sm text-slate-500">${BUSINESS_INFO.name} · ${BUSINESS_INFO.location}</p>
               </div>
-              <div class="text-right text-xs text-slate-500">
+              <div class="text-right text-sm text-slate-500">
                 <p class="font-bold text-brandBlue-900">REPORT PERIOD</p>
                 <p>${fromDate || 'Beginning'} to ${toDate || 'Present'}</p>
               </div>
             </div>
-            <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-[10px] text-slate-500">
+            <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-[12px] text-slate-500">
               Income received includes cash/card/mobile payments and debt repayments. Credit sales are shown separately as on-debt sales; repayments are not counted as new product sales.
             </div>
 
@@ -4802,8 +4820,8 @@
               ${metric('Orders / items', `${orderCount} / ${itemCount}`, 'brandOrange')}
             </div>
 
-            <div class="bg-white border border-slate-200 rounded-xl p-3">
-              <h3 class="text-xs font-bold text-slate-700 mb-2">Sales trend</h3>
+            <div class="pdf-keep-together bg-white border border-slate-200 rounded-xl p-3">
+              <h3 class="text-sm font-bold text-slate-700 mb-2">Sales trend</h3>
               ${trendDates.length ? `
                 <div class="h-28 flex items-end gap-2 border-b border-slate-200 px-2">
                   ${trendDates.map(d => {
@@ -4811,19 +4829,19 @@
                     const height = Math.max(5, Math.round((val / maxTrendVal) * 100));
                     return `<button type="button" title="Open report for ${d}" onclick="openReportForDate('${d}')"
                       class="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 cursor-pointer hover:bg-orange-50 rounded-t focus:outline-none focus:ring-2 focus:ring-brandOrange-400">
-                      <span class="text-[8px] text-slate-500">${Math.round(val)}</span>
+                      <span class="text-[12px] text-slate-500">${Math.round(val)}</span>
                       <div class="w-full max-w-8 rounded-t bg-brandOrange-400 hover:bg-brandOrange-600" style="height:${height}%"></div>
-                      <span class="text-[8px] text-slate-500">${d.slice(5)}</span>
+                      <span class="text-[12px] text-slate-500">${d.slice(5)}</span>
                     </button>`;
                   }).join('')}
-                </div>` : `<p class="text-xs text-slate-400 py-6 text-center">No sales recorded for this period.</p>`}
+                </div>` : `<p class="text-sm text-slate-400 py-6 text-center">No sales recorded for this period.</p>`}
             </div>
 
             <div class="grid grid-cols-2 gap-4">
               <div>
-                <h3 class="text-xs font-bold text-slate-800 mb-2">Product profitability</h3>
-                <div class="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                  <table class="w-full text-[9px] text-left">
+                <h3 class="text-sm font-bold text-slate-800 mb-2">Product profitability</h3>
+                <div class="pdf-keep-together bg-white border border-slate-200 rounded-lg overflow-hidden">
+                  <table class="w-full text-[12px] text-left">
                     <thead class="bg-blue-50 text-brandBlue-900"><tr>
                       <th class="p-2">Product</th><th class="p-2 text-right">Sold</th>
                       <th class="p-2 text-right">Revenue</th><th class="p-2 text-right">Profit*</th><th class="p-2 text-right">Margin</th>
@@ -4837,9 +4855,9 @@
                 </div>
               </div>
               <div>
-                <h3 class="text-xs font-bold text-slate-800 mb-2">Category profitability</h3>
-                <div class="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                  <table class="w-full text-[9px] text-left">
+                <h3 class="text-sm font-bold text-slate-800 mb-2">Category profitability</h3>
+                <div class="pdf-keep-together bg-white border border-slate-200 rounded-lg overflow-hidden">
+                  <table class="w-full text-[12px] text-left">
                     <thead class="bg-blue-50 text-brandBlue-900"><tr>
                       <th class="p-2">Category</th><th class="p-2 text-right">Sold</th>
                       <th class="p-2 text-right">Revenue</th><th class="p-2 text-right">Profit*</th><th class="p-2 text-right">Margin</th>
@@ -4853,19 +4871,19 @@
                 </div>
               </div>
             </div>
-            <section class="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+            <section class="pdf-keep-together bg-white border border-slate-200 rounded-xl p-3 space-y-3">
               <div class="flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <h3 class="text-sm font-extrabold text-brandBlue-900">Debts taken and repayments</h3>
-                  <p class="text-[9px] text-slate-500">Debt is shown as a customer balance, not as a product. Product profitability above only includes goods sold.</p>
+                  <p class="text-[12px] text-slate-500">Debt is shown as a customer balance, not as a product. Product profitability above only includes goods sold.</p>
                 </div>
-                <div class="text-right text-[10px]">
+                <div class="text-right text-[12px]">
                   <span class="mr-3">Debt taken: <b>${fmt(totalDebtTaken)}</b></span>
                   <span>Repayments: <b>${fmt(totalDebtRepaid)}</b></span>
                 </div>
               </div>
               <div class="overflow-x-auto">
-                <table class="w-full text-[9px] text-left">
+                <table class="w-full text-[12px] text-left">
                   <thead class="bg-blue-50 text-brandBlue-900"><tr>
                     <th class="p-2">Date</th><th class="p-2">Customer</th><th class="p-2">Items taken on debt</th>
                     <th class="p-2 text-right">Debt taken</th><th class="p-2 text-right">Repaid in period</th>
@@ -4882,10 +4900,10 @@
                   </tr>`).join('') || `<tr><td colspan="7" class="p-4 text-center text-slate-400">No debt activity in this period.</td></tr>`}</tbody>
                 </table>
               </div>
-              <p class="text-[9px] text-slate-400">Debt taken and repayments are calculated from each customer's debt ledger within the selected date range. Current balance is the latest outstanding balance.</p>
+              <p class="text-[12px] text-slate-400">Debt taken and repayments are calculated from each customer's debt ledger within the selected date range. Current balance is the latest outstanding balance.</p>
             </section>
-            <p class="text-[9px] text-slate-400">*Product and category profit is estimated from the current inventory purchase cost where available. Overall gross profit uses the recorded sale profit.</p>
-            <div class="pt-2 border-t border-slate-200 flex justify-between text-[9px] text-slate-500">
+            <p class="text-[12px] text-slate-400">*Product and category profit is estimated from the current inventory purchase cost where available. Overall gross profit uses the recorded sale profit.</p>
+            <div class="pt-2 border-t border-slate-200 flex justify-between text-[12px] text-slate-500">
               <span>${BUSINESS_INFO.name}</span><span>Generated ${new Date().toLocaleString()}</span><span>Page 1</span>
             </div>
           </div>
