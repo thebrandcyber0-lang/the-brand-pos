@@ -4654,6 +4654,14 @@
       `;
     }
 
+    function openReportForDate(date) {
+      state.reportFromDate = date;
+      state.reportToDate = date;
+      state.reportFilterDate = date;
+      state.activeTab = 'reports';
+      render();
+    }
+
     function renderReportsView() {
       const fromDate = state.reportFromDate || '';
       const toDate = state.reportToDate || '';
@@ -4661,25 +4669,31 @@
         (!fromDate || s.isoDate >= fromDate) && (!toDate || s.isoDate <= toDate)
       );
 
-      const salesMade = filteredSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
-      const incomeReceived = filteredSales
+      const isDebtRepaymentSale = s => (s.items || []).some(item =>
+        item.id === 'debt_repay' || /^debt\\s+(partial\\s+|full\\s+)?repayment/i.test(item.name || '')
+      );
+      const repaymentSales = filteredSales.filter(isDebtRepaymentSale);
+      const productSales = filteredSales.filter(s => !isDebtRepaymentSale(s));
+      const salesMade = productSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const incomeReceived = productSales
         .filter(s => s.paymentMethod !== 'Debt')
-        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
-      const onDebt = filteredSales
+        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0)
+        + repaymentSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const onDebt = productSales
         .filter(s => s.paymentMethod === 'Debt')
         .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
-      const costOfGoods = filteredSales.reduce((sum, s) =>
+      const costOfGoods = productSales.reduce((sum, s) =>
         sum + Math.max(0, Number(s.totalAmount || 0) - Number(s.totalProfit || 0)), 0);
-      const grossProfit = filteredSales.reduce((sum, s) => sum + Number(s.totalProfit || 0), 0);
+      const grossProfit = productSales.reduce((sum, s) => sum + Number(s.totalProfit || 0), 0);
       const grossMargin = salesMade > 0 ? (grossProfit / salesMade) * 100 : 0;
       const allDebtsOutstanding = (state.debts || []).reduce((sum, d) =>
         sum + Math.max(0, Number(d.balance ?? d.amountDue ?? d.amount ?? d.totalAmount ?? 0)), 0);
-      const orderCount = filteredSales.length;
-      const itemCount = filteredSales.reduce((sum, s) =>
+      const orderCount = productSales.length;
+      const itemCount = productSales.reduce((sum, s) =>
         sum + (s.items || []).reduce((n, item) => n + Number(item.qty || 0), 0), 0);
 
       const dailyTotals = {};
-      filteredSales.forEach(s => {
+      productSales.forEach(s => {
         dailyTotals[s.isoDate] = (dailyTotals[s.isoDate] || 0) + Number(s.totalAmount || 0);
       });
       const trendDates = Object.keys(dailyTotals).sort();
@@ -4689,6 +4703,8 @@
       const categoryMap = {};
       filteredSales.forEach(s => (s.items || []).forEach(item => {
         const name = item.name || 'Uncategorised item';
+        // Debt repayments are financial transactions, not products sold.
+        if (item.id === 'debt_repay' || /^debt\s+(partial\s+|full\s+)?repayment/i.test(name)) return;
         const inventoryItem = (state.inventory || []).find(p =>
           String(p.name || '').toLowerCase() === String(name).toLowerCase()
         );
@@ -4708,6 +4724,27 @@
       }));
       const productRows = Object.values(productMap).sort((a, b) => b.revenue - a.revenue).slice(0, 12);
       const categoryRows = Object.values(categoryMap).sort((a, b) => b.revenue - a.revenue);
+      const dateToISO = value => {
+        if (!value) return '';
+        if (/^\\d{4}-\\d{2}-\\d{2}/.test(value)) return value.slice(0, 10);
+        const m = String(value).match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+        return m ? `${m[3]}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}` : '';
+      };
+      const debtRows = (state.debts || []).map(debt => {
+        const ledger = (debt.ledger || []).filter(entry => {
+          const iso = dateToISO(entry.isoDate || entry.date);
+          return (!fromDate || !iso || iso >= fromDate) && (!toDate || !iso || iso <= toDate);
+        });
+        const taken = ledger.filter(x => x.type === 'CHARGE').reduce((n,x) => n + Number(x.amount || 0), 0);
+        const repaid = ledger.filter(x => x.type === 'PAYMENT').reduce((n,x) => n + Number(x.amount || 0), 0);
+        const hasPeriodActivity = ledger.length > 0 || (() => {
+          const iso = dateToISO(debt.isoDate || debt.date);
+          return iso && (!fromDate || iso >= fromDate) && (!toDate || iso <= toDate);
+        })();
+        return hasPeriodActivity ? { debt, taken, repaid, ledger } : null;
+      }).filter(Boolean);
+      const totalDebtTaken = debtRows.reduce((n,x) => n + x.taken, 0);
+      const totalDebtRepaid = debtRows.reduce((n,x) => n + x.repaid, 0);
       const fmt = value => `KES ${formatKES(value)}`;
       const metric = (label, value, accent = 'brandOrange') => `
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 relative overflow-hidden">
@@ -4751,7 +4788,7 @@
               </div>
             </div>
             <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-[10px] text-slate-500">
-              Income received excludes credit sales. Credit sales are shown separately as on-debt sales.
+              Income received includes cash/card/mobile payments and debt repayments. Credit sales are shown separately as on-debt sales; repayments are not counted as new product sales.
             </div>
 
             <div class="grid grid-cols-4 gap-3">
@@ -4772,11 +4809,12 @@
                   ${trendDates.map(d => {
                     const val = dailyTotals[d];
                     const height = Math.max(5, Math.round((val / maxTrendVal) * 100));
-                    return `<div class="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1">
+                    return `<button type="button" title="Open report for ${d}" onclick="openReportForDate('${d}')"
+                      class="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 cursor-pointer hover:bg-orange-50 rounded-t focus:outline-none focus:ring-2 focus:ring-brandOrange-400">
                       <span class="text-[8px] text-slate-500">${Math.round(val)}</span>
-                      <div class="w-full max-w-8 rounded-t bg-brandOrange-400" style="height:${height}%"></div>
+                      <div class="w-full max-w-8 rounded-t bg-brandOrange-400 hover:bg-brandOrange-600" style="height:${height}%"></div>
                       <span class="text-[8px] text-slate-500">${d.slice(5)}</span>
-                    </div>`;
+                    </button>`;
                   }).join('')}
                 </div>` : `<p class="text-xs text-slate-400 py-6 text-center">No sales recorded for this period.</p>`}
             </div>
@@ -4815,6 +4853,37 @@
                 </div>
               </div>
             </div>
+            <section class="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+              <div class="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-extrabold text-brandBlue-900">Debts taken and repayments</h3>
+                  <p class="text-[9px] text-slate-500">Debt is shown as a customer balance, not as a product. Product profitability above only includes goods sold.</p>
+                </div>
+                <div class="text-right text-[10px]">
+                  <span class="mr-3">Debt taken: <b>${fmt(totalDebtTaken)}</b></span>
+                  <span>Repayments: <b>${fmt(totalDebtRepaid)}</b></span>
+                </div>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-[9px] text-left">
+                  <thead class="bg-blue-50 text-brandBlue-900"><tr>
+                    <th class="p-2">Date</th><th class="p-2">Customer</th><th class="p-2">Items taken on debt</th>
+                    <th class="p-2 text-right">Debt taken</th><th class="p-2 text-right">Repaid in period</th>
+                    <th class="p-2 text-right">Current balance</th><th class="p-2">Status</th>
+                  </tr></thead>
+                  <tbody>${debtRows.map(row => `<tr class="border-t border-slate-100">
+                    <td class="p-2">${row.debt.date || '—'}</td>
+                    <td class="p-2 font-semibold">${row.debt.customerName || 'Customer'}</td>
+                    <td class="p-2">${row.debt.itemsSummary || (row.debt.items || []).map(i => `${i.qty || 1} × ${i.name || 'Item'}`).join(', ') || '—'}</td>
+                    <td class="p-2 text-right">${formatKES(row.taken)}</td>
+                    <td class="p-2 text-right">${formatKES(row.repaid)}</td>
+                    <td class="p-2 text-right font-bold">${formatKES(row.debt.balance || 0)}</td>
+                    <td class="p-2">${row.debt.status || 'Pending'}</td>
+                  </tr>`).join('') || `<tr><td colspan="7" class="p-4 text-center text-slate-400">No debt activity in this period.</td></tr>`}</tbody>
+                </table>
+              </div>
+              <p class="text-[9px] text-slate-400">Debt taken and repayments are calculated from each customer's debt ledger within the selected date range. Current balance is the latest outstanding balance.</p>
+            </section>
             <p class="text-[9px] text-slate-400">*Product and category profit is estimated from the current inventory purchase cost where available. Overall gross profit uses the recorded sale profit.</p>
             <div class="pt-2 border-t border-slate-200 flex justify-between text-[9px] text-slate-500">
               <span>${BUSINESS_INFO.name}</span><span>Generated ${new Date().toLocaleString()}</span><span>Page 1</span>
