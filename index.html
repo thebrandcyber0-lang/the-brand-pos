@@ -848,16 +848,14 @@
           state.username = savedUser;
         }
 
-        const savedSession = localStorage.getItem(STORAGE_KEYS.AUTH_SESSION);
-        if (savedSession === 'true') {
-          state.isAuthenticated = true;
-          state.username = savedUser || 'Admin';
-        }
-
-        // Restore the last section the user was viewing instead of forcing Checkout.
-        const savedActiveTab = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB) || 'checkout';
-        const validTabs = ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings'];
-        state.activeTab = validTabs.includes(savedActiveTab) ? savedActiveTab : 'checkout';
+        // Always require a fresh sign-in when the POS page is loaded.
+        // Do not restore an authenticated session or the last open section after
+        // the browser/device has been closed or the page has been reloaded.
+        state.isAuthenticated = false;
+        state.activeTab = 'checkout';
+        state.mobileNavOpen = false;
+        localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'false');
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
 
         const savedInv = localStorage.getItem(STORAGE_KEYS.INVENTORY);
         state.inventory = savedInv ? JSON.parse(savedInv) : [];
