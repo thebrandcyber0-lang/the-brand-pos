@@ -1072,6 +1072,85 @@
         return;
       }
 
+      // For A4 documents, print the same html2canvas rendering used by
+      // html2pdf.js. This guarantees that direct printing and the downloaded
+      // PDF share identical typography, colours, borders, spacing and layout.
+      if (mode !== 'thermal') {
+        if (typeof html2canvas === 'undefined') {
+          showToast('Document rendering library unavailable. Please reload and try again.', 'error');
+          return;
+        }
+        printInProgress = true;
+        const frame = document.createElement('iframe');
+        frame.setAttribute('aria-hidden', 'true');
+        frame.setAttribute('title', 'Print document');
+        frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+        document.body.appendChild(frame);
+        let completed = false;
+        const finishRasterPrint = () => {
+          if (completed) return;
+          completed = true;
+          if (frame.parentNode) frame.parentNode.removeChild(frame);
+          printInProgress = false;
+        };
+        html2canvas(source, {
+          scale: 2,
+          useCORS: true,
+          logging: false,
+          backgroundColor: '#ffffff',
+          windowWidth: Math.max(source.scrollWidth, source.clientWidth),
+          windowHeight: Math.max(source.scrollHeight, source.clientHeight)
+        }).then(canvas => {
+          const doc = frame.contentDocument;
+          const win = frame.contentWindow;
+          if (!doc || !win) {
+            finishRasterPrint();
+            showToast('Could not open print preview.', 'error');
+            return;
+          }
+          const imageUrl = canvas.toDataURL('image/png');
+          doc.open();
+          doc.write(`<!doctype html><html><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>${String(docTitle || 'Print').replace(/[<>]/g, '')}</title>
+            <style>
+              @page { size: A4 portrait; margin: 8mm; }
+              * { box-sizing: border-box; }
+              html, body { margin: 0; padding: 0; width: 100%; background: #fff; }
+              body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+              .pdf-identical-page { display: block; width: 100%; height: auto; max-width: 100%;
+                margin: 0 auto; object-fit: contain; page-break-inside: avoid; break-inside: avoid; }
+            </style></head><body>
+            <img class="pdf-identical-page" src="${imageUrl}" alt="Document preview">
+          </body></html>`);
+          doc.close();
+          const image = doc.querySelector('img');
+          const launch = () => {
+            try {
+              win.onafterprint = finishRasterPrint;
+              win.focus();
+              win.print();
+            } catch (_) {
+              finishRasterPrint();
+              showToast('Printing could not be started.', 'error');
+            }
+          };
+          if (image.complete) setTimeout(launch, 150);
+          else {
+            image.onload = () => setTimeout(launch, 150);
+            image.onerror = () => {
+              finishRasterPrint();
+              showToast('Could not prepare the document for printing.', 'error');
+            };
+          }
+          setTimeout(finishRasterPrint, 30000);
+        }).catch(() => {
+          finishRasterPrint();
+          showToast('Could not render the document for printing.', 'error');
+        });
+        return;
+      }
+
       printInProgress = true;
       const frame = document.createElement('iframe');
       frame.setAttribute('aria-hidden', 'true');
