@@ -351,6 +351,54 @@
       FRIDAY_SMS_LAST_RUN: 'tbc_pos_friday_sms_last_run_v1'
     };
 
+    const SESSION_VIEW_KEY = 'tbc_pos_view_session_v1';
+
+    function persistViewState() {
+      try {
+        sessionStorage.setItem(SESSION_VIEW_KEY, JSON.stringify({
+          activeTab: state.activeTab || 'checkout',
+          reportFromDate: state.reportFromDate || '',
+          reportToDate: state.reportToDate || '',
+          reportFilterDate: state.reportFilterDate || '',
+          dailyFilterDate: state.dailyFilterDate || ''
+        }));
+      } catch (_) {}
+    }
+
+    function restoreViewState() {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(SESSION_VIEW_KEY) || 'null');
+        if (!saved) return;
+        const allowedTabs = ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings'];
+        if (allowedTabs.includes(saved.activeTab)) state.activeTab = saved.activeTab;
+        if (typeof saved.reportFromDate === 'string') state.reportFromDate = saved.reportFromDate;
+        if (typeof saved.reportToDate === 'string') state.reportToDate = saved.reportToDate;
+        if (typeof saved.reportFilterDate === 'string') state.reportFilterDate = saved.reportFilterDate;
+        if (typeof saved.dailyFilterDate === 'string') state.dailyFilterDate = saved.dailyFilterDate;
+      } catch (_) {}
+    }
+
+    function mergeDebtSnapshots(localDebts, cloudDebts) {
+      const local = normalizeDebts(localDebts);
+      const cloud = normalizeDebts(cloudDebts);
+      const localById = new Map(local.filter(d => d && d.id).map(d => [String(d.id), d]));
+      const merged = cloud.map(remote => {
+        const localRecord = remote && remote.id ? localById.get(String(remote.id)) : null;
+        if (!localRecord) return remote;
+        const localIsCleared = Number(localRecord.balance) <= 0 || localRecord.status === 'Cleared';
+        const localTime = Date.parse(localRecord.updatedAt || localRecord.clearedAt || '') || 0;
+        const cloudTime = Date.parse(remote.updatedAt || remote.clearedAt || '') || 0;
+        // A newer cloud charge may legitimately reopen a previously cleared account.
+        if (localIsCleared && cloudTime <= localTime) {
+          return { ...remote, ...localRecord, balance: 0, status: 'Cleared' };
+        }
+        return localTime > cloudTime ? localRecord : remote;
+      });
+      const cloudIds = new Set(cloud.filter(d => d && d.id).map(d => String(d.id)));
+      local.forEach(d => { if (d && d.id && !cloudIds.has(String(d.id))) merged.push(d); });
+      return merged;
+    }
+
     const CLOUD_SYNC = {
       provider: 'sheets',
       endpointUrl: 'https://script.google.com/macros/s/AKfycbyVg5yrumnZCPbz_RMEX8-VLy_QQR-G21YvAsJc77oMV5NrnjR5w7dgTYrawkhBVO6-VQ/exec',
@@ -618,7 +666,7 @@
           // Cloud snapshots are authoritative once no local write is pending.
           if (Array.isArray(data.inventory)) state.inventory = data.inventory;
           if (Array.isArray(data.sales)) state.sales = data.sales;
-          if (Array.isArray(data.debts)) state.debts = normalizeDebts(data.debts);
+          if (Array.isArray(data.debts)) state.debts = mergeDebtSnapshots(state.debts, data.debts);
           if (Array.isArray(data.loyaltyCustomers)) state.loyaltyCustomers = data.loyaltyCustomers;
           if (typeof data.receiptFooter === 'string' && data.receiptFooter.trim() !== '') {
             state.receiptFooter = data.receiptFooter;
@@ -864,14 +912,12 @@
           state.username = savedUser;
         }
 
-        // Always require a fresh sign-in when the POS page is loaded.
-        // Do not restore an authenticated session or the last open section after
-        // the browser/device has been closed or the page has been reloaded.
-        state.isAuthenticated = false;
-        state.activeTab = 'checkout';
+        // sessionStorage survives F5/reload in this tab, but clears when the
+        // browser session ends. Refresh therefore preserves login and page state.
+        restoreViewState();
+        state.isAuthenticated = sessionStorage.getItem(STORAGE_KEYS.AUTH_SESSION) === 'true';
         state.mobileNavOpen = false;
-        localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'false');
-        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, state.activeTab || 'checkout');
 
         const savedInv = localStorage.getItem(STORAGE_KEYS.INVENTORY);
         state.inventory = savedInv ? JSON.parse(savedInv) : [];
@@ -971,6 +1017,7 @@
     function setActiveTab(tabId) {
       state.activeTab = tabId;
       state.mobileNavOpen = false;
+      persistViewState();
       render();
       // Refresh shared cloud data whenever ANY sidebar section is selected.
       // This also runs when the user clicks the tab that is already open.
@@ -1000,9 +1047,11 @@
           localStorage.setItem(STORAGE_KEYS.PASS_HASH, inputHash);
           state.username = userInput;
           state.isAuthenticated = true;
+          sessionStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'true');
           state.activeTab = 'checkout';
           state.mobileNavOpen = false;
           localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
+          persistViewState();
           state.loginError = '';
           state.showLoginPassword = false;
           saveData();
@@ -1070,6 +1119,7 @@
       state.showLoginPassword = false;
       state.loginError = '';
       localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'false');
+      sessionStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
       render();
     }
 
@@ -1578,7 +1628,8 @@
           id: item.id,
           name: item.name,
           sellPrice: item.sellPrice,
-          buyPrice: item.buyPrice || 0,
+          buyPrice: item.buyPrice ?? item.purchasePrice ?? item.costPrice ?? '',
+          category: item.category || 'Other',
           qty: qtyToAdd,
           trackStock: item.trackStock,
           maxStock: item.stock
@@ -1754,7 +1805,11 @@
         name: c.name,
         qty: c.qty,
         price: c.sellPrice,
-        total: c.sellPrice * c.qty
+        buyPrice: c.buyPrice,
+        purchasePrice: c.buyPrice,
+        category: c.category || 'Other',
+        total: c.sellPrice * c.qty,
+        costTotal: Number(c.buyPrice) * Number(c.qty)
       }));
       const itemsSummary = structuredItems
         .map(i => `${i.qty}x ${i.name} @ KES ${formatKES(i.price)} (= KES ${formatKES(i.total)})`)
@@ -1790,7 +1845,10 @@
         items: structuredItems,
         totalItemsCount,
         totalAmount: subtotal,
-        totalProfit,
+        totalProfit: state.cart.reduce((sum, item) =>
+          sum + (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '' && Number.isFinite(Number(item.buyPrice))
+            ? (Number(item.sellPrice) - Number(item.buyPrice)) * Number(item.qty) : 0), 0),
+        costKnown: state.cart.every(item => item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '' && Number.isFinite(Number(item.buyPrice))),
         paymentMethod: useMixedLoyalty ? `Loyalty + ${effectivePaymentMethod}` : state.paymentMethod,
         mpesaRef: effectivePaymentMethod === 'M-PESA' ? (state.mpesaRef.trim() || 'M-PESA Till') : '',
         cashTendered: effectivePaymentMethod === 'Cash' && state.cashTendered ? parseFloat(state.cashTendered) : topUpAmount,
@@ -1816,6 +1874,7 @@
           existingDebt.totalOwed += debtAmount;
           existingDebt.balance += debtAmount;
           existingDebt.status = existingDebt.amountPaid > 0 ? 'Partial Paid' : 'Pending';
+          existingDebt.updatedAt = new Date().toISOString();
           existingDebt.itemsSummary = existingDebt.itemsSummary
             ? `${existingDebt.itemsSummary}; ${itemsSummary}`
             : itemsSummary;
@@ -1848,6 +1907,7 @@
             amountPaid: 0,
             balance: debtAmount,
             status: 'Pending',
+            updatedAt: new Date().toISOString(),
             ledger: [
               {
                 id: 'ldg_' + Date.now(),
@@ -2060,7 +2120,8 @@
       const specification = document.getElementById('inv-specification').value.trim();
       const unit = document.getElementById('inv-unit').value || 'piece';
       const packDetail = document.getElementById('inv-pack-detail').value.trim();
-      const buyPrice = parseFloat(document.getElementById('inv-buy').value) || 0;
+      const buyPriceInput = document.getElementById('inv-buy').value.trim();
+      const buyPrice = buyPriceInput === '' ? '' : Number(buyPriceInput);
       const sellPrice = parseFloat(document.getElementById('inv-sell').value) || 0;
       const trackStock = document.getElementById('inv-track').checked;
       const stock = trackStock ? (parseInt(document.getElementById('inv-stock').value, 10) || 0) : 0;
@@ -2609,6 +2670,7 @@
       debt.balance = Math.max(0, Number(debt.balance || 0) - applied);
       const isPartial = debt.balance > 0;
       debt.status = isPartial ? 'Partial Paid' : 'Cleared';
+      debt.updatedAt = new Date().toISOString();
       if (!isPartial) {
         debt.balance = 0;
         debt.clearedAt = new Date().toISOString();
@@ -4677,6 +4739,7 @@
       state.reportToDate = date;
       state.reportFilterDate = date;
       state.activeTab = 'reports';
+      persistViewState();
       render();
     }
 
@@ -4700,10 +4763,9 @@
       const onDebt = productSales
         .filter(s => s.paymentMethod === 'Debt')
         .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
-      const costOfGoods = productSales.reduce((sum, s) =>
-        sum + Math.max(0, Number(s.totalAmount || 0) - Number(s.totalProfit || 0)), 0);
-      const grossProfit = productSales.reduce((sum, s) => sum + Number(s.totalProfit || 0), 0);
-      const grossMargin = salesMade > 0 ? (grossProfit / salesMade) * 100 : 0;
+      let costOfGoods = 0;
+      let grossProfit = 0;
+      let costKnownRevenueTotal = 0;
       const allDebtsOutstanding = (state.debts || []).reduce((sum, d) =>
         sum + Math.max(0, Number(d.balance ?? d.amountDue ?? d.amount ?? d.totalAmount ?? 0)), 0);
       const orderCount = productSales.length;
@@ -4723,18 +4785,25 @@
         const name = item.name || 'Uncategorised item';
         // Debt repayments are financial transactions, not products sold.
         if (item.id === 'debt_repay' || /^debt\s+(partial\s+|full\s+)?repayment/i.test(name)) return;
-        const inventoryItem = (state.inventory || []).find(p =>
-          String(p.name || '').toLowerCase() === String(name).toLowerCase()
-        );
-        const category = inventoryItem?.category || item.category || 'Other';
+        const inventoryItem = (state.inventory || []).find(p => String(p.id) === String(item.id)) ||
+          (state.inventory || []).filter(p => String(p.name || '').trim().toLowerCase() === String(name).trim().toLowerCase())[0];
+        const category = item.category || inventoryItem?.category || 'Other';
         const qty = Number(item.qty || 0);
-        const revenue = Number(item.total ?? (qty * Number(item.price || 0)));
-        // Only calculate item profitability when a real purchase cost is recorded.
-        // Missing cost must never be treated as zero (which falsely produces 100% margin).
-        const rawUnitCost = inventoryItem?.purchasePrice ?? inventoryItem?.costPrice ?? item.purchasePrice ?? item.costPrice;
+        const unitPrice = Number(item.price ?? item.sellPrice ?? 0);
+        const revenue = Number(item.total ?? (qty * unitPrice));
+        // Use the cost snapshot saved with the sale. Older records fall back to
+        // the matching inventory item's buyPrice; absent costs remain N/A.
+        const rawUnitCost = item.buyPrice ?? item.purchasePrice ?? item.costPrice ??
+          inventoryItem?.buyPrice ?? inventoryItem?.purchasePrice ?? inventoryItem?.costPrice;
         const unitCost = Number(rawUnitCost);
-        const hasCost = rawUnitCost !== undefined && rawUnitCost !== null && rawUnitCost !== '' && Number.isFinite(unitCost) && unitCost > 0;
+        const hasCost = rawUnitCost !== undefined && rawUnitCost !== null && rawUnitCost !== '' &&
+          Number.isFinite(unitCost) && unitCost >= 0 && Number.isFinite(qty) && qty > 0;
         const profit = hasCost ? revenue - (unitCost * qty) : null;
+        if (hasCost) {
+          costOfGoods += unitCost * qty;
+          grossProfit += profit;
+          costKnownRevenueTotal += revenue;
+        }
         if (!productMap[name]) productMap[name] = { name, qty: 0, revenue: 0, profit: 0, costKnownRevenue: 0, hasMissingCost: false };
         productMap[name].qty += qty;
         productMap[name].revenue += revenue;
@@ -4754,6 +4823,7 @@
           categoryMap[category].hasMissingCost = true;
         }
       }));
+      const grossMargin = costKnownRevenueTotal > 0 ? (grossProfit / costKnownRevenueTotal) * 100 : 0;
       const productRows = Object.values(productMap).sort((a, b) => b.revenue - a.revenue).slice(0, 12);
       const categoryRows = Object.values(categoryMap).sort((a, b) => b.revenue - a.revenue);
       const dateToISO = value => {
@@ -4794,11 +4864,11 @@
             </div>
             <div class="flex flex-wrap items-end gap-2">
               <label class="text-[12px] font-semibold text-slate-500">From
-                <input type="date" value="${fromDate}" onchange="state.reportFromDate=this.value; state.reportFilterDate='';"
+                <input type="date" value="${fromDate}" onchange="state.reportFromDate=this.value; state.reportFilterDate=''; persistViewState();"
                   class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm" />
               </label>
               <label class="text-[12px] font-semibold text-slate-500">To
-                <input type="date" value="${toDate}" onchange="state.reportToDate=this.value; state.reportFilterDate='';"
+                <input type="date" value="${toDate}" onchange="state.reportToDate=this.value; state.reportFilterDate=''; persistViewState();"
                   class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm" />
               </label>
               <button onclick="render();"
@@ -5505,6 +5575,7 @@
     }
 
     function render() {
+      if (state.isAuthenticated) persistViewState();
       const root = document.getElementById('app');
       // Keep text inputs focused, including their caret position, after a render.
       const active = document.activeElement;
