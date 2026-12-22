@@ -568,8 +568,7 @@
         debts: state.debts,
         loyaltyCustomers: state.loyaltyCustomers,
         receiptFooter: state.receiptFooter,
-        customLogoSrc: state.customLogoSrc,
-        sharedPassHash: localStorage.getItem(STORAGE_KEYS.PASS_HASH) || ''
+        customLogoSrc: state.customLogoSrc
       };
     }
 
@@ -3009,23 +3008,8 @@
         showToast('Connect to the internet before changing the shared administrator password.', 'error');
         return;
       }
-
-      // Refresh the authoritative cloud password before validating the current one.
-      // This prevents a device with an old local hash from changing the wrong password.
       if (hasPendingCloudChanges()) {
-        showToast('This device has unsynced POS changes. Sync them before changing the password.', 'error');
-        return;
-      }
-      const cloudLoaded = await pullSyncFromCloud(false, false, true);
-      if (!cloudLoaded) {
-        showToast('Could not verify the current cloud password. No password was changed.', 'error');
-        return;
-      }
-
-      const currentHash = await hashPassword(currentPass);
-      const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
-      if (!storedHash || currentHash !== storedHash) {
-        showToast('Current password is incorrect. Use the latest administrator password.', 'error');
+        showToast('This device has unsynced POS records. Let them sync before changing the password.', 'error');
         return;
       }
       if (newPass.length < 4) {
@@ -3041,29 +3025,49 @@
         return;
       }
 
-      const previousHash = storedHash;
-      const newHash = await hashPassword(newPass);
-      localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
-      CLOUD_SYNC.lastLocalWriteAt = Date.now();
-      CLOUD_SYNC.localRevision = (CLOUD_SYNC.localRevision || 0) + 1;
-      markCloudChangePending();
+      const button = form.querySelector('button[type="submit"]');
+      if (button) { button.disabled = true; button.dataset.previousText = button.textContent; button.textContent = 'Updating securely...'; }
+      try {
+        // Always validate against the latest cloud copy before changing credentials.
+        const cloudLoaded = await pullSyncFromCloud(false, false, true);
+        if (!cloudLoaded) throw new Error('Could not verify the current cloud password. No password was changed.');
 
-      // Do not report success until Google Sheets confirms the new shared hash.
-      const synced = await pushSyncToCloud(false);
-      if (synced) {
-        form.reset();
-        showToast('Administrator password updated and synchronized to all devices.');
-      } else {
-        // Keep the locally entered hash only if the cloud did not replace it during
-        // conflict recovery. The pending flag allows a later retry after connectivity returns.
-        const currentLocalHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
-        if (currentLocalHash === newHash) {
-          markCloudChangePending();
-        } else {
-          // A version conflict pulled the authoritative cloud password back down.
-          clearCloudChangePending();
+        const currentHash = await hashPassword(currentPass);
+        const cloudHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH) || '';
+        if (!cloudHash || currentHash !== cloudHash) {
+          throw new Error('Invalid current administrator password. The latest cloud password is required.');
         }
-        showToast('Password change was not confirmed by the cloud. Check the connection and try again; other devices may still use the previous password.', 'error');
+
+        const newHash = await hashPassword(newPass);
+        const response = await fetch(CLOUD_SYNC.endpointUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'set_admin_password',
+            storeId: CLOUD_SYNC.storeId,
+            currentHash: currentHash,
+            newHash: newHash
+          })
+        });
+        const responseText = await response.text();
+        let result;
+        try { result = JSON.parse(responseText); }
+        catch (_) { throw new Error('Cloud returned an invalid response. Update and redeploy the Google Apps Script before trying again.'); }
+        if (!response.ok || !result || result.ok !== true || result.passwordUpdated !== true) {
+          throw new Error((result && result.error) || 'The cloud did not confirm the password change.');
+        }
+
+        // Only change this browser after the server has confirmed the dedicated
+        // password update. Ordinary POS snapshot uploads never carry this hash.
+        localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
+        clearCloudChangePending();
+        form.reset();
+        showToast('Administrator password updated in the cloud. Other devices will receive it on their next sync.');
+      } catch (err) {
+        console.error('Administrator password update failed:', err);
+        showToast(err.message || 'Password update failed. The existing password remains active.', 'error');
+      } finally {
+        if (button) { button.disabled = false; button.textContent = button.dataset.previousText || 'Update Password'; }
       }
     }
 
