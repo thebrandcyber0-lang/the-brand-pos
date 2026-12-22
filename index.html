@@ -1133,12 +1133,15 @@
 
       const finishLoginProgress = beginTopProgress('Verifying password...');
       try {
+        // Load the latest shared password before checking credentials. A fixed
+        // fallback password must never override a password already changed by admin.
+        if (navigator.onLine && !hasPendingCloudChanges()) {
+          await pullSyncFromCloud(false, false, true);
+        }
         const inputHash = await hashPassword(passInput);
         const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
-        const universalHash = await hashPassword(BUSINESS_INFO.universalPassword);
 
-        if (inputHash === storedHash || inputHash === universalHash) {
-          localStorage.setItem(STORAGE_KEYS.PASS_HASH, inputHash);
+        if (storedHash && inputHash === storedHash) {
           state.username = userInput;
           state.isAuthenticated = true;
           sessionStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'true');
@@ -2997,32 +3000,71 @@
     // =========================================================================
     async function handleChangePassword(e) {
       e.preventDefault();
+      const form = e.target;
       const currentPass = document.getElementById('set-curr-pass').value;
       const newPass = document.getElementById('set-new-pass').value;
       const confirmPass = document.getElementById('set-conf-pass').value;
 
-      const currentHash = await hashPassword(currentPass);
-      const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
-
-      if (currentHash !== storedHash) {
-        showToast('Current password is incorrect.', 'error');
+      if (!navigator.onLine) {
+        showToast('Connect to the internet before changing the shared administrator password.', 'error');
         return;
       }
 
+      // Refresh the authoritative cloud password before validating the current one.
+      // This prevents a device with an old local hash from changing the wrong password.
+      if (hasPendingCloudChanges()) {
+        showToast('This device has unsynced POS changes. Sync them before changing the password.', 'error');
+        return;
+      }
+      const cloudLoaded = await pullSyncFromCloud(false, false, true);
+      if (!cloudLoaded) {
+        showToast('Could not verify the current cloud password. No password was changed.', 'error');
+        return;
+      }
+
+      const currentHash = await hashPassword(currentPass);
+      const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
+      if (!storedHash || currentHash !== storedHash) {
+        showToast('Current password is incorrect. Use the latest administrator password.', 'error');
+        return;
+      }
       if (newPass.length < 4) {
         showToast('New password must be at least 4 characters.', 'error');
         return;
       }
-
       if (newPass !== confirmPass) {
         showToast('New passwords do not match.', 'error');
         return;
       }
+      if (newPass === currentPass) {
+        showToast('Choose a password different from the current password.', 'error');
+        return;
+      }
 
+      const previousHash = storedHash;
       const newHash = await hashPassword(newPass);
       localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
-      e.target.reset();
-      showToast('Admin password encrypted & updated!');
+      CLOUD_SYNC.lastLocalWriteAt = Date.now();
+      CLOUD_SYNC.localRevision = (CLOUD_SYNC.localRevision || 0) + 1;
+      markCloudChangePending();
+
+      // Do not report success until Google Sheets confirms the new shared hash.
+      const synced = await pushSyncToCloud(false);
+      if (synced) {
+        form.reset();
+        showToast('Administrator password updated and synchronized to all devices.');
+      } else {
+        // Keep the locally entered hash only if the cloud did not replace it during
+        // conflict recovery. The pending flag allows a later retry after connectivity returns.
+        const currentLocalHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
+        if (currentLocalHash === newHash) {
+          markCloudChangePending();
+        } else {
+          // A version conflict pulled the authoritative cloud password back down.
+          clearCloudChangePending();
+        }
+        showToast('Password change was not confirmed by the cloud. Check the connection and try again; other devices may still use the previous password.', 'error');
+      }
     }
 
     function exportBackupJSON() {
