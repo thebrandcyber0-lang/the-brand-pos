@@ -726,7 +726,46 @@
         const beforeSnapshot = JSON.stringify({ inventory: state.inventory, sales: state.sales, debts: state.debts, loyaltyCustomers: state.loyaltyCustomers, receiptFooter: state.receiptFooter, customLogoSrc: state.customLogoSrc });
 
         // First successful pull also migrates existing pre-version snapshots.
-        if (Array.isArray(data.inventory)) state.inventory = data.inventory;
+        // Protect recently added/edited local inventory from a stale cloud snapshot.
+        // Cloud polling can happen shortly after Save; without this merge, a cloud
+        // response that has not yet received the new item can replace the local list.
+        if (Array.isArray(data.inventory)) {
+          const cloudInventory = data.inventory;
+          const cloudById = new Map(cloudInventory.map(item => [String(item && item.id), item]));
+          const recentLocalItems = [];
+          const recentWindowMs = 10 * 60 * 1000;
+          const nowMs = Date.now();
+
+          for (const localItem of (Array.isArray(state.inventory) ? state.inventory : [])) {
+            if (!localItem || !localItem.id) continue;
+            const cloudItem = cloudById.get(String(localItem.id));
+            const localUpdatedAt = Date.parse(localItem.updatedAt || '');
+            const cloudUpdatedAt = cloudItem ? Date.parse(cloudItem.updatedAt || '') : NaN;
+            const localIsRecent = Number.isFinite(localUpdatedAt) &&
+              (nowMs - localUpdatedAt) >= 0 &&
+              (nowMs - localUpdatedAt) <= recentWindowMs;
+
+            // Keep a recently saved local product if cloud has not received it yet,
+            // or if the local copy is newer than the cloud copy.
+            if (localIsRecent && (!cloudItem ||
+                !Number.isFinite(cloudUpdatedAt) || localUpdatedAt > cloudUpdatedAt)) {
+              recentLocalItems.push(localItem);
+            }
+          }
+
+          const mergedInventory = cloudInventory.slice();
+          for (const localItem of recentLocalItems) {
+            const existingIndex = mergedInventory.findIndex(item =>
+              item && String(item.id) === String(localItem.id)
+            );
+            if (existingIndex >= 0) mergedInventory[existingIndex] = localItem;
+            else mergedInventory.unshift(localItem);
+          }
+          state.inventory = mergedInventory;
+
+          // Queue the protected local records for upload after this pull completes.
+          if (recentLocalItems.length) markCloudChangePending();
+        }
         if (Array.isArray(data.sales)) state.sales = data.sales;
         if (Array.isArray(data.debts)) state.debts = data.debts;
         if (Array.isArray(data.loyaltyCustomers)) state.loyaltyCustomers = data.loyaltyCustomers;
@@ -1040,7 +1079,11 @@
       CLOUD_SYNC.localRevision = (CLOUD_SYNC.localRevision || 0) + 1;
       if (shouldPush) markCloudChangePending();
       try {
-        localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(state.inventory));
+        const inventorySnapshot = JSON.stringify(state.inventory);
+        localStorage.setItem(STORAGE_KEYS.INVENTORY, inventorySnapshot);
+        if (localStorage.getItem(STORAGE_KEYS.INVENTORY) !== inventorySnapshot) {
+          throw new Error('Inventory could not be verified in browser storage.');
+        }
         localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
         localStorage.setItem(STORAGE_KEYS.DEBTS, JSON.stringify(state.debts));
         localStorage.setItem(STORAGE_KEYS.LOYALTY, JSON.stringify(state.loyaltyCustomers || []));
