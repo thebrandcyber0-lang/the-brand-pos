@@ -406,7 +406,12 @@
       isSyncing: false,
       lastSyncedAt: '',
       lastLocalWriteAt: 0,
-      lastCloudSnapshot: ''
+      lastCloudSnapshot: '',
+      cloudVersion: Number(localStorage.getItem('tbc_pos_cloud_version_v1') || 0),
+      localRevision: 0,
+      pushPromise: null,
+      conflictStorageKey: 'tbc_pos_sync_recovery_v1',
+      pendingStorageKey: 'tbc_pos_sync_pending_v1'
     };
 
     // Configure these two values from Supabase: Project Settings > API.
@@ -556,6 +561,7 @@
     function buildSyncPayload() {
       return {
         storeId: CLOUD_SYNC.storeId,
+        baseVersion: Number(CLOUD_SYNC.cloudVersion) || 0,
         updatedAt: new Date().toISOString(),
         inventory: state.inventory,
         sales: state.sales,
@@ -565,6 +571,34 @@
         customLogoSrc: state.customLogoSrc,
         sharedPassHash: localStorage.getItem(STORAGE_KEYS.PASS_HASH) || ''
       };
+    }
+
+    function markCloudChangePending() {
+      try { localStorage.setItem(CLOUD_SYNC.pendingStorageKey, 'true'); } catch (_) {}
+    }
+
+    function clearCloudChangePending() {
+      try { localStorage.removeItem(CLOUD_SYNC.pendingStorageKey); } catch (_) {}
+    }
+
+    function hasPendingCloudChanges() {
+      try { return localStorage.getItem(CLOUD_SYNC.pendingStorageKey) === 'true'; }
+      catch (_) { return false; }
+    }
+
+    function saveSyncRecoveryCopy(payload, reason) {
+      try {
+        const recovery = {
+          savedAt: new Date().toISOString(),
+          reason: reason || 'Cloud version conflict',
+          baseVersion: payload.baseVersion,
+          localRevision: CLOUD_SYNC.localRevision,
+          payload: payload
+        };
+        localStorage.setItem(CLOUD_SYNC.conflictStorageKey, JSON.stringify(recovery));
+      } catch (err) {
+        console.error('Could not save sync recovery copy:', err);
+      }
     }
 
     // Do not let background synchronization rebuild or replace a form while
@@ -581,132 +615,143 @@
     }
 
     async function pushSyncToCloud(silent = true) {
+      if (CLOUD_SYNC.pushPromise) return CLOUD_SYNC.pushPromise;
       if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
         if (!silent) showToast('Cloud sync is not configured.', 'error');
         return false;
       }
       if (!navigator.onLine) {
-        if (!silent && typeof showToast === 'function') {
-          showToast('Offline: saved locally. Reconnect to sync the logo.', 'error');
-        }
+        markCloudChangePending();
+        if (!silent && typeof showToast === 'function') showToast('Offline: changes are safely stored on this device and will sync when internet returns.', 'error');
         return false;
       }
 
-      try {
-        CLOUD_SYNC.isSyncing = true;
-        const payload = buildSyncPayload();
-        const response = await fetch(CLOUD_SYNC.endpointUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'save_all', payload })
-        });
+      CLOUD_SYNC.pushPromise = (async () => {
+        let success = false;
+        try {
+          CLOUD_SYNC.isSyncing = true;
+          const revisionAtStart = CLOUD_SYNC.localRevision;
+          const payload = buildSyncPayload();
+          const response = await fetch(CLOUD_SYNC.endpointUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'save_all', payload })
+          });
+          const responseText = await response.text();
+          let result;
+          try { result = JSON.parse(responseText); }
+          catch (_) { throw new Error('Cloud returned a non-JSON response. Check the Apps Script deployment and permissions.'); }
 
-        // Apps Script web apps can return a JSON error even when fetch itself succeeds.
-        const responseText = await response.text();
-        let result;
-        try { result = JSON.parse(responseText); }
-        catch (_) { throw new Error('Cloud returned a non-JSON response. Check the Apps Script deployment and permissions.'); }
+          if (result && result.code === 'VERSION_CONFLICT') {
+            saveSyncRecoveryCopy(payload, 'Cloud changed on another device before this upload completed.');
+            // Do not retry the stale snapshot. Load the newer cloud copy instead.
+            CLOUD_SYNC.isSyncing = false;
+            const refreshed = await pullSyncFromCloud(false, false, true);
+            if (refreshed) clearCloudChangePending();
+            else markCloudChangePending();
+            if (!silent) showToast(refreshed ? 'Another device had newer records. The latest cloud copy is loaded; your previous local copy is saved in recovery.' : 'A cloud conflict occurred. Your local copy is saved in recovery; cloud refresh must be retried.', 'error');
+            return false;
+          }
 
-        if (!response.ok || !result || result.ok !== true) {
-          throw new Error((result && result.error) || `Cloud rejected the update (HTTP ${response.status}).`);
-        }
+          if (!response.ok || !result || result.ok !== true) {
+            throw new Error((result && result.error) || `Cloud rejected the update (HTTP ${response.status}).`);
+          }
 
-        CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function'
-          ? getNowFormatted().full
-          : new Date().toLocaleString();
-        if (!silent && typeof showToast === 'function') {
-          showToast('Logo and business data successfully synced to cloud.');
+          if (!Number.isInteger(Number(result.version))) {
+            throw new Error('Cloud did not return a valid version number. Keep this local copy and check the Apps Script deployment.');
+          }
+
+          CLOUD_SYNC.cloudVersion = Number(result.version);
+          localStorage.setItem('tbc_pos_cloud_version_v1', String(CLOUD_SYNC.cloudVersion));
+          CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function' ? getNowFormatted().full : new Date().toLocaleString();
+          success = true;
+
+          // If the user changed data while this upload was in flight, immediately
+          // schedule another snapshot using the newly returned cloud version.
+          if (CLOUD_SYNC.localRevision !== revisionAtStart) {
+            markCloudChangePending();
+          } else {
+            clearCloudChangePending();
+          }
+          if (!silent && typeof showToast === 'function') showToast('All POS records successfully saved to cloud.');
+          return true;
+        } catch (err) {
+          console.error('Cloud sync failed:', err);
+          markCloudChangePending();
+          if (!silent && typeof showToast === 'function') showToast(`Cloud sync failed: ${err.message || 'Unknown error'}. Your local records are preserved.`, 'error');
+          return false;
+        } finally {
+          CLOUD_SYNC.isSyncing = false;
+          CLOUD_SYNC.pushPromise = null;
+          if (success && hasPendingCloudChanges() && navigator.onLine) {
+            setTimeout(() => { if (!CLOUD_SYNC.isSyncing) pushSyncToCloud(true); }, 250);
+          }
         }
-        return true;
-      } catch (err) {
-        console.error('Cloud sync failed:', err);
-        if (!silent && typeof showToast === 'function') {
-          showToast(`Cloud sync failed: ${err.message || 'Unknown error'}. Logo remains saved on this device.`, 'error');
-        }
-        return false;
-      } finally {
-        CLOUD_SYNC.isSyncing = false;
-      }
+      })();
+      return CLOUD_SYNC.pushPromise;
     }
 
-    async function pullSyncFromCloud(showNotification = false, showProgress = false) {
-      // Never let a polling response overwrite a recent local transaction (especially
-      // a cleared debt) before its save has reached the cloud.
-      if (CLOUD_SYNC.isSyncing || Date.now() - CLOUD_SYNC.lastLocalWriteAt < 15000) return;
-      // Keep background refreshes away from active forms so typed values are never lost.
-      if (isUserEditingForm()) return;
+    async function pullSyncFromCloud(showNotification = false, showProgress = false, forceAfterConflict = false) {
+      // Never download over a local change that has not been acknowledged by cloud.
+      if (CLOUD_SYNC.isSyncing) return;
+      if (!forceAfterConflict && hasPendingCloudChanges()) return;
+      if (!forceAfterConflict && Date.now() - CLOUD_SYNC.lastLocalWriteAt < 15000) return;
+      if (!forceAfterConflict && isUserEditingForm()) return;
       if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
-        if (showNotification && typeof showToast === 'function') {
-          showToast('Paste your Apps Script /exec URL into CLOUD_SYNC.endpointUrl first.', 'error');
-        }
+        if (showNotification && typeof showToast === 'function') showToast('Paste your Apps Script /exec URL into CLOUD_SYNC.endpointUrl first.', 'error');
         return;
       }
       if (!navigator.onLine) {
-        if (showNotification && typeof showToast === 'function') {
-          showToast('Offline: showing saved local records.', 'error');
-        }
+        if (showNotification && typeof showToast === 'function') showToast('Offline: showing saved local records.', 'error');
         return;
       }
 
       const finishProgress = showProgress ? beginTopProgress() : null;
       try {
         CLOUD_SYNC.isSyncing = true;
+        const pullRevisionAtStart = CLOUD_SYNC.localRevision;
         const sep = CLOUD_SYNC.endpointUrl.includes('?') ? '&' : '?';
-        const url = `${CLOUD_SYNC.endpointUrl}${sep}action=load_all&storeId=${encodeURIComponent(CLOUD_SYNC.storeId)}&_t=${Date.now()}`;
-        const res = await fetch(url);
+        const url = `${CLOUD_SYNC.endpointUrl}${sep}storeId=${encodeURIComponent(CLOUD_SYNC.storeId)}&_t=${Date.now()}`;
+        const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) throw new Error('Cloud download failed.');
         const data = await res.json();
+        if (!data || data.ok !== true) throw new Error((data && data.error) || 'Invalid cloud response.');
+        // A user may save while the download is in flight. Never apply that older
+        // response over a local edit made after this pull began.
+        if (CLOUD_SYNC.localRevision !== pullRevisionAtStart) {
+          markCloudChangePending();
+          return false;
+        }
 
-        if (data && data.ok) {
-          const beforeSnapshot = JSON.stringify({
-            inventory: state.inventory, sales: state.sales, debts: state.debts,
-            loyaltyCustomers: state.loyaltyCustomers, receiptFooter: state.receiptFooter,
-            customLogoSrc: state.customLogoSrc
-          });
-          // Cloud snapshots are authoritative once no local write is pending.
-          if (Array.isArray(data.inventory)) state.inventory = data.inventory;
-          if (Array.isArray(data.sales)) state.sales = data.sales;
-          if (Array.isArray(data.debts)) state.debts = mergeDebtSnapshots(state.debts, data.debts);
-          if (Array.isArray(data.loyaltyCustomers)) state.loyaltyCustomers = data.loyaltyCustomers;
-          if (typeof data.receiptFooter === 'string' && data.receiptFooter.trim() !== '') {
-            state.receiptFooter = data.receiptFooter;
-          }
-          // The cloud copy is authoritative so every device displays the same logo,
-          // including when the logo has intentionally been cleared.
-          if (Object.prototype.hasOwnProperty.call(data, 'customLogoSrc') && typeof data.customLogoSrc === 'string') {
-            state.customLogoSrc = data.customLogoSrc;
-            localStorage.setItem(STORAGE_KEYS.LOGO_URL, data.customLogoSrc);
-          } else if (typeof data.logoUrl === 'string') {
-            state.customLogoSrc = data.logoUrl;
-            localStorage.setItem(STORAGE_KEYS.LOGO_URL, data.logoUrl);
-          }
-          if (typeof data.sharedPassHash === 'string' && data.sharedPassHash.length >= 32) {
-            localStorage.setItem(STORAGE_KEYS.PASS_HASH, data.sharedPassHash);
-          }
-          if (state.inventory.length > 0 && !state.docSelectedInvId) {
-            state.docSelectedInvId = state.inventory[0].id;
-          }
-          saveData(false);
-          const afterSnapshot = JSON.stringify({
-            inventory: state.inventory, sales: state.sales, debts: state.debts,
-            loyaltyCustomers: state.loyaltyCustomers, receiptFooter: state.receiptFooter,
-            customLogoSrc: state.customLogoSrc
-          });
-          if (afterSnapshot !== beforeSnapshot && state.isAuthenticated && !isUserEditingForm()) render();
-          CLOUD_SYNC.lastCloudSnapshot = afterSnapshot;
-          CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function'
-            ? getNowFormatted().full
-            : new Date().toLocaleString();
-          if (showNotification && typeof showToast === 'function') {
-            showToast('Synced safely — all existing debts, sales & inventory preserved.');
-          }
-        } else if (showNotification && typeof showToast === 'function') {
-          showToast('Cloud response did not return valid data; local records kept intact.', 'error');
+        const beforeSnapshot = JSON.stringify({ inventory: state.inventory, sales: state.sales, debts: state.debts, loyaltyCustomers: state.loyaltyCustomers, receiptFooter: state.receiptFooter, customLogoSrc: state.customLogoSrc });
+
+        // First successful pull also migrates existing pre-version snapshots.
+        if (Array.isArray(data.inventory)) state.inventory = data.inventory;
+        if (Array.isArray(data.sales)) state.sales = data.sales;
+        if (Array.isArray(data.debts)) state.debts = data.debts;
+        if (Array.isArray(data.loyaltyCustomers)) state.loyaltyCustomers = data.loyaltyCustomers;
+        if (typeof data.receiptFooter === 'string') state.receiptFooter = data.receiptFooter;
+        if (Object.prototype.hasOwnProperty.call(data, 'customLogoSrc') && typeof data.customLogoSrc === 'string') {
+          state.customLogoSrc = data.customLogoSrc;
+          localStorage.setItem(STORAGE_KEYS.LOGO_URL, data.customLogoSrc);
         }
-      } catch (_) {
-        if (showNotification && typeof showToast === 'function') {
-          showToast('Could not pull from cloud right now; all local records preserved.', 'error');
-        }
+        if (typeof data.sharedPassHash === 'string' && data.sharedPassHash.length >= 32) localStorage.setItem(STORAGE_KEYS.PASS_HASH, data.sharedPassHash);
+
+        CLOUD_SYNC.cloudVersion = Number(data.version) || 0;
+        localStorage.setItem('tbc_pos_cloud_version_v1', String(CLOUD_SYNC.cloudVersion));
+        if (state.inventory.length > 0 && !state.docSelectedInvId) state.docSelectedInvId = state.inventory[0].id;
+        saveData(false);
+
+        const afterSnapshot = JSON.stringify({ inventory: state.inventory, sales: state.sales, debts: state.debts, loyaltyCustomers: state.loyaltyCustomers, receiptFooter: state.receiptFooter, customLogoSrc: state.customLogoSrc });
+        if (afterSnapshot !== beforeSnapshot && state.isAuthenticated && !isUserEditingForm()) render();
+        CLOUD_SYNC.lastCloudSnapshot = afterSnapshot;
+        CLOUD_SYNC.lastSyncedAt = typeof getNowFormatted === 'function' ? getNowFormatted().full : new Date().toLocaleString();
+        if (showNotification && typeof showToast === 'function') showToast('Latest cloud records loaded successfully.');
+        return true;
+      } catch (err) {
+        console.error('Cloud download failed:', err);
+        if (showNotification && typeof showToast === 'function') showToast('Could not pull from cloud. Your local records were kept.', 'error');
+        return false;
       } finally {
         CLOUD_SYNC.isSyncing = false;
         if (finishProgress) finishProgress();
@@ -981,13 +1026,19 @@
       }, 650);
 
       if (typeof pullSyncFromCloud === 'function') pullSyncFromCloud(false);
-      window.addEventListener('online', () => { pullSyncFromCloud(false); pushSyncToCloud(true); });
-      // Refresh shared records frequently so other devices see changes without manual reload.
-      setInterval(() => { if (navigator.onLine && !CLOUD_SYNC.isSyncing) pullSyncFromCloud(false); }, 5000);
+      window.addEventListener('online', () => { if (hasPendingCloudChanges()) pushSyncToCloud(true); else pullSyncFromCloud(false); });
+      // Poll cloud only when this device has no unacknowledged local changes.
+      setInterval(() => {
+        if (!navigator.onLine || CLOUD_SYNC.isSyncing) return;
+        if (hasPendingCloudChanges()) pushSyncToCloud(true);
+        else pullSyncFromCloud(false);
+      }, 15000);
     }
 
     function saveData(shouldPush = true) {
       CLOUD_SYNC.lastLocalWriteAt = Date.now();
+      CLOUD_SYNC.localRevision = (CLOUD_SYNC.localRevision || 0) + 1;
+      if (shouldPush) markCloudChangePending();
       try {
         localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(state.inventory));
         localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(state.sales));
@@ -1795,6 +1846,7 @@
         const inv = state.inventory.find(i => i.id === cItem.id);
         if (inv && inv.trackStock) {
           inv.stock = Math.max(0, inv.stock - cItem.qty);
+          inv.updatedAt = new Date().toISOString();
         }
       });
 
@@ -2140,6 +2192,7 @@
         if (idx !== -1) {
           state.inventory[idx] = {
             ...state.inventory[idx],
+            updatedAt: new Date().toISOString(),
             name,
             sku: sku || state.inventory[idx].sku,
             barcode,
@@ -2159,6 +2212,7 @@
       } else {
         const newItem = {
           id: 'item_' + Date.now(),
+          updatedAt: new Date().toISOString(),
           sku,
           barcode,
           name,
