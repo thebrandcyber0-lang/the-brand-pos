@@ -435,7 +435,7 @@
       paybill: "542542",
       accountNumber: "130600",
       accountName: "Hemstone",
-      universalPassword: "admin123"
+      universalPassword: "admin4358"
     };
 
     const state = {
@@ -773,7 +773,7 @@
           state.customLogoSrc = data.customLogoSrc;
           localStorage.setItem(STORAGE_KEYS.LOGO_URL, data.customLogoSrc);
         }
-        if (typeof data.sharedPassHash === 'string' && data.sharedPassHash.length >= 32) localStorage.setItem(STORAGE_KEYS.PASS_HASH, data.sharedPassHash);
+        // Ignore legacy password hashes in ordinary cloud snapshots; all devices use the configured default.
 
         CLOUD_SYNC.cloudVersion = Number(data.version) || 0;
         localStorage.setItem('tbc_pos_cloud_version_v1', String(CLOUD_SYNC.cloudVersion));
@@ -984,11 +984,10 @@
       state.pageLoaderVisible = true;
       try {
         const universalHash = await hashPassword(BUSINESS_INFO.universalPassword);
-        let storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
-        if (!storedHash) {
-          storedHash = universalHash;
-          localStorage.setItem(STORAGE_KEYS.PASS_HASH, storedHash);
-        }
+        // The administrator password is intentionally standardized across all
+        // devices for this POS deployment. Replace any older device-local hash.
+        const storedHash = universalHash;
+        localStorage.setItem(STORAGE_KEYS.PASS_HASH, universalHash);
 
         const savedUser = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
         if (savedUser && !state.username) {
@@ -1132,11 +1131,7 @@
 
       const finishLoginProgress = beginTopProgress('Verifying password...');
       try {
-        // Load the latest shared password before checking credentials. A fixed
-        // fallback password must never override a password already changed by admin.
-        if (navigator.onLine && !hasPendingCloudChanges()) {
-          await pullSyncFromCloud(false, false, true);
-        }
+        // Use the standardized administrator password hash initialized on every device.
         const inputHash = await hashPassword(passInput);
         const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
 
@@ -3299,8 +3294,8 @@
           </div>
         </div>
 
-        <aside class="${state.mobileNavOpen ? 'fixed inset-0 z-40 flex overflow-y-auto' : 'hidden'} lg:flex lg:w-64 lg:shrink-0 sidebar-gradient text-white flex-col justify-between min-h-screen select-none no-print">
-          <div>
+        <aside class="${state.mobileNavOpen ? 'fixed inset-0 z-40 flex' : 'hidden'} lg:flex lg:w-64 lg:shrink-0 sidebar-gradient text-white flex-col justify-between min-h-screen max-h-[100dvh] overflow-hidden select-none no-print">
+          <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain">
             <div class="p-6 flex items-center justify-between border-b border-white/10">
               <div>
                 <h1 class="text-xl font-extrabold tracking-tight text-white">${BUSINESS_INFO.shortName}</h1>
@@ -3339,7 +3334,7 @@
             </nav>
           </div>
 
-          <div class="px-4 pt-2 pb-3 mt-1 border-t border-white/15 space-y-1.5">
+          <div class="shrink-0 sticky bottom-0 z-20 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] mt-1 border-t border-white/20 space-y-1.5 bg-[#003885] shadow-[0_-8px_18px_rgba(0,0,0,0.18)]">
             <div class="text-[11px] font-semibold text-white leading-tight">
               Signed in as <strong class="font-extrabold">${state.username || 'Hemstone'}</strong>
             </div>
