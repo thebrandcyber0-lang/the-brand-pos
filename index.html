@@ -1736,6 +1736,25 @@
       showToast('Added to current sale.');
     }
 
+    // Add a product or service selected from the checkout inventory dropdown.
+    function addSelectedCheckoutItem(selectEl) {
+      const itemId = selectEl && selectEl.value;
+      if (!itemId) return;
+      const item = state.inventory.find(i => String(i.id) === String(itemId));
+      if (!item) {
+        showToast('That item is no longer available in Inventory & Services.', 'error');
+        render();
+        return;
+      }
+      const beforeQty = state.cart.reduce((sum, c) => sum + (String(c.id) === String(itemId) ? Number(c.qty) : 0), 0);
+      addItemToCartById(item.id, 1);
+      const afterQty = state.cart.reduce((sum, c) => sum + (String(c.id) === String(itemId) ? Number(c.qty) : 0), 0);
+      if (afterQty > beforeQty) {
+        render();
+        showToast(`${item.name} added to current sale.`);
+      }
+    }
+
     function updateCartQty(itemId, delta) {
       const idx = state.cart.findIndex(c => c.id === itemId);
       if (idx === -1) return;
@@ -1956,10 +1975,9 @@
 
       if (state.paymentMethod === 'Debt' || (useMixedLoyalty && effectivePaymentMethod === 'Debt' && topUpAmount > 0)) {
         const debtAmount = useMixedLoyalty ? topUpAmount : subtotal;
-        let existingDebt = state.debts.find(d =>
-          (resolvedPhone && d.phone && d.phone.replace(/\s+/g, '') === resolvedPhone.replace(/\s+/g, '')) ||
-          d.customerName.toLowerCase() === resolvedName.toLowerCase()
-        );
+        // A checkout debt belongs to the account identified by the customer's phone.
+        // Do not merge accounts merely because customer names happen to match.
+        let existingDebt = findDebtByPhone(resolvedPhone);
 
         if (existingDebt) {
           existingDebt.items = [...(existingDebt.items || []), ...structuredItems];
@@ -2321,6 +2339,22 @@
       else if ((digits.startsWith('7') || digits.startsWith('1')) && digits.length === 9) digits = '254' + digits;
       else if (digits.startsWith('254') && digits.length === 12) return digits;
       return /^254[71]\d{8}$/.test(digits) ? digits : '';
+    }
+
+    // Match customer debt accounts by normalized Kenyan phone number only.
+    // This prevents two different customers with the same name being merged.
+    function findDebtByPhone(rawPhone) {
+      const normalizedPhone = normalizeKenyanPhone(rawPhone);
+      if (!normalizedPhone) return null;
+      return state.debts.find(d => normalizeKenyanPhone(d.phone) === normalizedPhone) || null;
+    }
+
+    function populateManualDebtItemPrice() {
+      const select = document.getElementById('new-debt-item-select');
+      const priceInput = document.getElementById('new-debt-item-price');
+      if (!select || !priceInput) return;
+      const item = state.inventory.find(i => String(i.id) === String(select.value));
+      priceInput.value = item ? (Number(item.sellPrice) || 0).toFixed(2) : '';
     }
 
     function buildDebtStatementText(debt) {
@@ -2825,14 +2859,17 @@
     function createManualDebt(e) {
       e.preventDefault();
       const name = document.getElementById('new-debt-name').value.trim();
-      const phone = document.getElementById('new-debt-phone').value.trim();
+      const phoneInput = document.getElementById('new-debt-phone').value.trim();
+      const phone = normalizeKenyanPhone(phoneInput);
       const dueDate = document.getElementById('new-debt-due-date').value;
-      const itemName = document.getElementById('new-debt-item-name').value.trim();
+      const selectedItemId = document.getElementById('new-debt-item-select').value;
+      const selectedItem = state.inventory.find(i => String(i.id) === String(selectedItemId));
+      const itemName = selectedItem ? selectedItem.name : '';
       const itemQty = Math.max(1, parseInt(document.getElementById('new-debt-item-qty').value, 10) || 1);
-      const itemPrice = parseFloat(document.getElementById('new-debt-item-price').value);
+      const itemPrice = selectedItem ? (Number(selectedItem.sellPrice) || 0) : NaN;
 
-      if (!name || !itemName || isNaN(itemPrice) || itemPrice <= 0 || !normalizeKenyanPhone(phone) || !dueDate) {
-        showToast('Enter customer name, valid Kenyan phone number, due date, item, quantity, and price.', 'error');
+      if (!name || !selectedItem || isNaN(itemPrice) || itemPrice <= 0 || !phone || !dueDate) {
+        showToast('Enter customer name, valid Kenyan phone number, due date, select an inventory item or service, and confirm its price.', 'error');
         return;
       }
 
@@ -2843,10 +2880,8 @@
       const now = getNowFormatted();
       const refCode = 'M' + Date.now().toString().slice(-8);
 
-      const existingDebt = state.debts.find(d =>
-        (phone && d.phone && d.phone.replace(/\s+/g, '') === phone.replace(/\s+/g, '')) ||
-        d.customerName.toLowerCase() === name.toLowerCase()
-      );
+      // Add this charge to the customer's existing account when the phone matches.
+      const existingDebt = findDebtByPhone(phone);
 
       if (existingDebt) {
         existingDebt.items = [...(existingDebt.items || []), lineItem];
@@ -2856,7 +2891,8 @@
         existingDebt.itemsSummary = existingDebt.itemsSummary
           ? `${existingDebt.itemsSummary}; ${itemsSummary}`
           : itemsSummary;
-        if (phone && !existingDebt.phone) existingDebt.phone = phone;
+        if (phone) existingDebt.phone = phone;
+        if (!existingDebt.customerName) existingDebt.customerName = name;
         if (dueDate) existingDebt.dueDate = dueDate;
         if (!existingDebt.ledger) existingDebt.ledger = [];
         existingDebt.ledger.push({
@@ -3398,6 +3434,15 @@
             </div>
 
             <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+              <div>
+                <label for="checkout-inventory-dropdown" class="block text-xs font-bold text-slate-700 mb-1.5">Select product or service from Inventory &amp; Services</label>
+                <select id="checkout-inventory-dropdown" onchange="addSelectedCheckoutItem(this)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600">
+                  <option value="">Choose an item or service to add to this sale...</option>
+                  ${state.inventory.some(item => item.trackStock) ? `<optgroup label="Products">${state.inventory.filter(item => item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name} — KES ${formatKES(item.sellPrice)}${item.stock <= 0 ? ' (Out of stock)' : ` (${item.stock} in stock)`}</option>`).join('')}</optgroup>` : ''}
+                  ${state.inventory.some(item => !item.trackStock) ? `<optgroup label="Services">${state.inventory.filter(item => !item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name} — KES ${formatKES(item.sellPrice)}</option>`).join('')}</optgroup>` : ''}
+                </select>
+                <p class="mt-1 text-[10px] text-slate-500">Products and non-stock services are loaded directly from your saved inventory. Selecting one adds it to the current sale.</p>
+              </div>
               <div class="flex items-center gap-2">
                 <input
                   id="checkout-search-input"
@@ -4637,8 +4682,13 @@
                   <input id="new-debt-due-date" type="date" required min="${new Date().toISOString().slice(0,10)}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
                 <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">Item / Cyber Service Name *</label>
-                  <input id="new-debt-item-name" type="text" required placeholder="e.g. Spiral binding / A4 Ream" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <label for="new-debt-item-select" class="block text-xs font-bold text-slate-700 mb-1">Select Item / Cyber Service *</label>
+                  <select id="new-debt-item-select" required onchange="populateManualDebtItemPrice()" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                    <option value="">Choose an item or service from Inventory...</option>
+                    ${state.inventory.some(item => item.trackStock) ? `<optgroup label="Products">${state.inventory.filter(item => item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name} — KES ${formatKES(item.sellPrice)}${Number(item.stock) <= 0 ? ' (Out of stock)' : ` (${item.stock} in stock)`}</option>`).join('')}</optgroup>` : ''}
+                    ${state.inventory.some(item => !item.trackStock) ? `<optgroup label="Cyber Services">${state.inventory.filter(item => !item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name} — KES ${formatKES(item.sellPrice)}</option>`).join('')}</optgroup>` : ''}
+                  </select>
+                  <p class="mt-1 text-[10px] text-slate-500">Products and cyber services are loaded from your saved Inventory &amp; Services list. The selling price fills automatically.</p>
                 </div>
                 <div class="grid grid-cols-2 gap-3">
                   <div>
@@ -4647,7 +4697,7 @@
                   </div>
                   <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Unit Price (KES) *</label>
-                    <input id="new-debt-item-price" type="number" step="0.01" min="0.01" required placeholder="0.00" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+                    <input id="new-debt-item-price" type="number" step="0.01" min="0.01" required readonly placeholder="Select an item first" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm bg-slate-50" />
                   </div>
                 </div>
                 <div class="pt-2 flex justify-end gap-2">
