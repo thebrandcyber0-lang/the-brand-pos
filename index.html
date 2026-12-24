@@ -2349,12 +2349,27 @@
       return state.debts.find(d => normalizeKenyanPhone(d.phone) === normalizedPhone) || null;
     }
 
+    function filterNewDebtInventory(searchText) {
+      const select = document.getElementById('new-debt-item-select');
+      if (!select) return;
+      const q = String(searchText || '').trim().toLowerCase();
+      Array.from(select.options).forEach((option, index) => {
+        if (index === 0) {
+          option.hidden = false;
+          return;
+        }
+        option.hidden = !!q && !String(option.textContent || '').toLowerCase().includes(q);
+        const group = option.parentElement;
+        if (group && group.tagName === 'OPTGROUP') {
+          group.hidden = !!q && !Array.from(group.options).some(opt => !opt.hidden);
+        }
+      });
+      select.selectedIndex = 0;
+    }
+
     function populateManualDebtItemPrice() {
       const select = document.getElementById('new-debt-item-select');
-      const priceInput = document.getElementById('new-debt-item-price');
-      if (!select || !priceInput) return;
-      const item = state.inventory.find(i => String(i.id) === String(select.value));
-      priceInput.value = item ? (Number(item.sellPrice) || 0).toFixed(2) : '';
+      if (!select) return;
     }
 
     function buildDebtStatementText(debt) {
@@ -2864,12 +2879,14 @@
       const dueDate = document.getElementById('new-debt-due-date').value;
       const selectedItemId = document.getElementById('new-debt-item-select').value;
       const selectedItem = state.inventory.find(i => String(i.id) === String(selectedItemId));
-      const itemName = selectedItem ? selectedItem.name : '';
+      const customItemName = String(document.getElementById('new-debt-custom-item-name')?.value || '').trim();
+      const customItemPrice = Number(document.getElementById('new-debt-custom-item-price')?.value);
+      const itemName = selectedItem ? selectedItem.name : customItemName;
       const itemQty = Math.max(1, parseInt(document.getElementById('new-debt-item-qty').value, 10) || 1);
-      const itemPrice = selectedItem ? (Number(selectedItem.sellPrice) || 0) : NaN;
+      const itemPrice = selectedItem ? (Number(selectedItem.sellPrice) || 0) : customItemPrice;
 
-      if (!name || !selectedItem || isNaN(itemPrice) || itemPrice <= 0 || !phone || !dueDate) {
-        showToast('Enter customer name, valid Kenyan phone number, due date, select an inventory item or service, and confirm its price.', 'error');
+      if (!name || (!selectedItem && !customItemName) || !Number.isFinite(itemPrice) || itemPrice <= 0 || !phone || !dueDate) {
+        showToast('Enter customer details and due date, then select an inventory item or enter a new item name and its unit price.', 'error');
         return;
       }
 
@@ -4682,23 +4699,29 @@
                   <input id="new-debt-due-date" type="date" required min="${new Date().toISOString().slice(0,10)}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
                 <div>
-                  <label for="new-debt-item-select" class="block text-xs font-bold text-slate-700 mb-1">Select Item / Cyber Service *</label>
-                  <select id="new-debt-item-select" required onchange="populateManualDebtItemPrice()" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                    <option value="">Choose an item or service from Inventory...</option>
-                    ${state.inventory.some(item => item.trackStock) ? `<optgroup label="Products">${state.inventory.filter(item => item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name} — KES ${formatKES(item.sellPrice)}${Number(item.stock) <= 0 ? ' (Out of stock)' : ` (${item.stock} in stock)`}</option>`).join('')}</optgroup>` : ''}
-                    ${state.inventory.some(item => !item.trackStock) ? `<optgroup label="Cyber Services">${state.inventory.filter(item => !item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name} — KES ${formatKES(item.sellPrice)}</option>`).join('')}</optgroup>` : ''}
+                  <label for="new-debt-item-search" class="block text-xs font-bold text-slate-700 mb-1">Search Inventory Items / Cyber Services</label>
+                  <input id="new-debt-item-search" type="search" oninput="filterNewDebtInventory(this.value)" placeholder="Type item or service name..." autocomplete="off" class="w-full mb-2 px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <select id="new-debt-item-select" onchange="populateManualDebtItemPrice()" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                    <option value="">Choose an item or service...</option>
+                    ${state.inventory.some(item => item.trackStock) ? `<optgroup label="Products">${state.inventory.filter(item => item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name}${Number(item.stock) <= 0 ? ' (Out of stock)' : ` (${item.stock} in stock)`}</option>`).join('')}</optgroup>` : ''}
+                    ${state.inventory.some(item => !item.trackStock) ? `<optgroup label="Cyber Services">${state.inventory.filter(item => !item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name}</option>`).join('')}</optgroup>` : ''}
                   </select>
-                  <p class="mt-1 text-[10px] text-slate-500">Products and cyber services are loaded from your saved Inventory &amp; Services list. The selling price fills automatically.</p>
+                  <p class="mt-1 text-[10px] text-slate-500">Select an inventory item to use its saved selling price automatically. No need to enter or confirm the price.</p>
                 </div>
-                <div class="grid grid-cols-2 gap-3">
+                <div class="rounded-xl border border-dashed border-brandBlue-300 bg-blue-50/50 p-3 space-y-2">
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
-                    <input id="new-debt-item-qty" type="number" min="1" value="1" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
+                    <p class="text-xs font-extrabold text-brandBlue-900">Add an item not in Inventory</p>
+                    <p class="text-[10px] text-slate-500">Use this for a one-off item or service that is not listed above.</p>
                   </div>
-                  <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Unit Price (KES) *</label>
-                    <input id="new-debt-item-price" type="number" step="0.01" min="0.01" required readonly placeholder="Select an item first" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm bg-slate-50" />
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input id="new-debt-custom-item-name" type="text" placeholder="Item / service name" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs" />
+                    <input id="new-debt-custom-item-price" type="number" min="0.01" step="0.01" placeholder="Unit price (KES) for new item" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono" />
                   </div>
+                  <p class="text-[10px] text-slate-500">Enter a price only for items not saved in Inventory.</p>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
+                  <input id="new-debt-item-qty" type="number" min="1" value="1" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
                 </div>
                 <div class="pt-2 flex justify-end gap-2">
                   <button type="button" onclick="state.newDebtModalOpen = false; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
