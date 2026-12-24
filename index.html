@@ -3294,8 +3294,8 @@
           </div>
         </div>
 
-        <aside class="${state.mobileNavOpen ? 'fixed inset-0 z-40 flex' : 'hidden'} lg:flex lg:w-64 lg:shrink-0 sidebar-gradient text-white flex-col justify-between min-h-screen max-h-[100dvh] overflow-hidden select-none no-print">
-          <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+        <aside class="${state.mobileNavOpen ? 'fixed inset-0 z-40 flex' : 'hidden'} lg:flex lg:sticky lg:top-0 lg:self-start lg:h-[100dvh] lg:w-64 lg:shrink-0 sidebar-gradient text-white flex-col justify-between h-[100dvh] min-h-0 max-h-[100dvh] w-full overflow-hidden select-none no-print">
+          <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain" style="min-height:0;-webkit-overflow-scrolling:touch;">
             <div class="p-6 flex items-center justify-between border-b border-white/10">
               <div>
                 <h1 class="text-xl font-extrabold tracking-tight text-white">${BUSINESS_INFO.shortName}</h1>
@@ -3334,7 +3334,7 @@
             </nav>
           </div>
 
-          <div class="shrink-0 sticky bottom-0 z-20 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] mt-1 border-t border-white/20 space-y-1.5 bg-[#003885] shadow-[0_-8px_18px_rgba(0,0,0,0.18)]">
+          <div class="shrink-0 z-20 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] mt-1 border-t border-white/20 space-y-1.5 bg-[#003885] shadow-[0_-8px_18px_rgba(0,0,0,0.18)]" style="flex:none;">
             <div class="text-[11px] font-semibold text-white leading-tight">
               Signed in as <strong class="font-extrabold">${state.username || 'Hemstone'}</strong>
             </div>
@@ -5740,9 +5740,9 @@
       }
 
       root.innerHTML = `
-        <div class="min-h-screen flex flex-col lg:flex-row bg-slate-100 overflow-x-hidden">
+        <div class="h-[100dvh] min-h-0 flex flex-col lg:flex-row bg-slate-100 overflow-hidden">
           ${renderSidebar()}
-          <main class="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 overflow-y-auto">
+          <main class="flex-1 min-w-0 min-h-0 h-[100dvh] p-3 sm:p-6 lg:p-8 overflow-y-auto overscroll-contain" style="-webkit-overflow-scrolling:touch;">
             ${activeContent}
           </main>
         </div>
