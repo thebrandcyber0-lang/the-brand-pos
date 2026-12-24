@@ -496,6 +496,7 @@
       activeDebtModal: null,
       activeDebtHistoryModal: null,
       newDebtModalOpen: false,
+      newDebtItems: [],
       editDebtModalId: null,
       editDebtCustomerName: '',
       editDebtPhone: '',
@@ -1676,9 +1677,12 @@
 
       const code = cleaned.toLowerCase();
       const matched = state.inventory.find(i =>
-        (i.sku && i.sku.toLowerCase() === code) ||
-        (i.barcode && i.barcode.toLowerCase() === code) ||
-        i.name.toLowerCase() === code ||
+        (i.sku && String(i.sku).toLowerCase() === code) ||
+        (i.barcode && String(i.barcode).toLowerCase() === code) ||
+        i.name.toLowerCase() === code
+      ) || state.inventory.find(i =>
+        (i.sku && String(i.sku).toLowerCase().includes(code)) ||
+        (i.barcode && String(i.barcode).toLowerCase().includes(code)) ||
         i.name.toLowerCase().includes(code)
       );
 
@@ -2346,23 +2350,39 @@
     function findDebtByPhone(rawPhone) {
       const normalizedPhone = normalizeKenyanPhone(rawPhone);
       if (!normalizedPhone) return null;
-      return state.debts.find(d => normalizeKenyanPhone(d.phone) === normalizedPhone) || null;
+      return state.debts.find(d => normalizeKenyanPhone(d.phone) === normalizedPhone && Number(d.balance) > 0) || null;
+    }
+
+    function filterManualDebtType(type) {
+      const select = document.getElementById('new-debt-item-select');
+      if (!select) return;
+      Array.from(select.options).forEach(option => {
+        if (!option.value) { option.hidden = false; return; }
+        const group = option.parentElement;
+        const isService = group && String(group.label || '').toLowerCase().includes('service');
+        option.hidden = type === 'Service' ? !isService : type === 'Item' ? isService : false;
+      });
+      Array.from(select.querySelectorAll('optgroup')).forEach(group => {
+        group.hidden = type === 'Service' ? !String(group.label || '').toLowerCase().includes('service') : type === 'Item' ? String(group.label || '').toLowerCase().includes('service') : false;
+      });
+      select.selectedIndex = 0;
     }
 
     function filterNewDebtInventory(searchText) {
       const select = document.getElementById('new-debt-item-select');
       if (!select) return;
       const q = String(searchText || '').trim().toLowerCase();
+      const type = document.getElementById('new-debt-item-type')?.value || 'All';
       Array.from(select.options).forEach((option, index) => {
-        if (index === 0) {
-          option.hidden = false;
-          return;
-        }
-        option.hidden = !!q && !String(option.textContent || '').toLowerCase().includes(q);
+        if (index === 0) { option.hidden = false; return; }
         const group = option.parentElement;
-        if (group && group.tagName === 'OPTGROUP') {
-          group.hidden = !!q && !Array.from(group.options).some(opt => !opt.hidden);
-        }
+        const isService = group && String(group.label || '').toLowerCase().includes('service');
+        const typeMatch = type === 'Service' ? isService : type === 'Item' ? !isService : true;
+        const searchMatch = !q || String(option.textContent || '').toLowerCase().includes(q);
+        option.hidden = !(typeMatch && searchMatch);
+      });
+      Array.from(select.querySelectorAll('optgroup')).forEach(group => {
+        group.hidden = !Array.from(group.options).some(opt => !opt.hidden);
       });
       select.selectedIndex = 0;
     }
@@ -2871,93 +2891,69 @@
       );
     }
 
-    function createManualDebt(e) {
-      e.preventDefault();
-      const name = document.getElementById('new-debt-name').value.trim();
-      const phoneInput = document.getElementById('new-debt-phone').value.trim();
-      const phone = normalizeKenyanPhone(phoneInput);
-      const dueDate = document.getElementById('new-debt-due-date').value;
-      const selectedItemId = document.getElementById('new-debt-item-select').value;
+    function addManualDebtItemSelection() {
+      const select = document.getElementById('new-debt-item-select');
+      const selectedItemId = select ? select.value : '';
       const selectedItem = state.inventory.find(i => String(i.id) === String(selectedItemId));
       const customItemName = String(document.getElementById('new-debt-custom-item-name')?.value || '').trim();
       const customItemPrice = Number(document.getElementById('new-debt-custom-item-price')?.value);
+      const qty = Math.max(1, parseInt(document.getElementById('new-debt-item-qty')?.value, 10) || 1);
       const itemName = selectedItem ? selectedItem.name : customItemName;
-      const itemQty = Math.max(1, parseInt(document.getElementById('new-debt-item-qty').value, 10) || 1);
       const itemPrice = selectedItem ? (Number(selectedItem.sellPrice) || 0) : customItemPrice;
-
-      if (!name || (!selectedItem && !customItemName) || !Number.isFinite(itemPrice) || itemPrice <= 0 || !phone || !dueDate) {
-        showToast('Enter customer details and due date, then select an inventory item or enter a new item name and its unit price.', 'error');
+      if (!itemName || !Number.isFinite(itemPrice) || itemPrice <= 0) {
+        showToast('Choose an inventory item/service or enter a custom item and its unit price.', 'error');
         return;
       }
+      state.newDebtItems.push({ name: itemName, qty, price: itemPrice, total: qty * itemPrice });
+      const list = document.getElementById('new-debt-selected-items');
+      if (list) list.innerHTML = state.newDebtItems.map((it, idx) => `<div class="flex justify-between gap-3 text-xs border-b border-slate-100 py-1.5"><span>${it.qty} × ${it.name} @ KES ${formatKES(it.price)}</span><strong>KES ${formatKES(it.total)} <button type="button" onclick="removeManualDebtItem(${idx})" class="ml-2 text-red-600" aria-label="Remove item">×</button></strong></div>`).join('');
+      if (select) select.value = '';
+      const customName = document.getElementById('new-debt-custom-item-name'); if (customName) customName.value = '';
+      const customPrice = document.getElementById('new-debt-custom-item-price'); if (customPrice) customPrice.value = '';
+      const qtyInput = document.getElementById('new-debt-item-qty'); if (qtyInput) qtyInput.value = '1';
+      showToast(`${itemName} added. Select another item or service if needed.`);
+    }
 
-      const totalAmount = itemQty * itemPrice;
-      const lineItem = { name: itemName, qty: itemQty, price: itemPrice, total: totalAmount };
-      const itemsSummary = `${itemQty}x ${itemName} @ KES ${formatKES(itemPrice)} (= KES ${formatKES(totalAmount)})`;
+    function removeManualDebtItem(index) {
+      state.newDebtItems.splice(index, 1);
+      const list = document.getElementById('new-debt-selected-items');
+      if (list) list.innerHTML = state.newDebtItems.map((it, idx) => `<div class="flex justify-between gap-3 text-xs border-b border-slate-100 py-1.5"><span>${it.qty} × ${it.name} @ KES ${formatKES(it.price)}</span><strong>KES ${formatKES(it.total)} <button type="button" onclick="removeManualDebtItem(${idx})" class="ml-2 text-red-600" aria-label="Remove item">×</button></strong></div>`).join('');
+    }
 
+    function createManualDebt(e) {
+      e.preventDefault();
+      const name = document.getElementById('new-debt-name').value.trim();
+      const phone = normalizeKenyanPhone(document.getElementById('new-debt-phone').value.trim());
+      const dueDate = document.getElementById('new-debt-due-date').value;
+      if (!name || !phone || !dueDate || !state.newDebtItems.length) {
+        showToast('Enter customer details and due date, then add at least one priced item/service.', 'error');
+        return;
+      }
+      const lineItems = state.newDebtItems.map(it => ({...it}));
+      const totalAmount = lineItems.reduce((sum, it) => sum + Number(it.total || 0), 0);
+      const itemsSummary = lineItems.map(it => `${it.qty}x ${it.name} @ KES ${formatKES(it.price)} (= KES ${formatKES(it.total)})`).join('; ');
       const now = getNowFormatted();
       const refCode = 'M' + Date.now().toString().slice(-8);
-
-      // Add this charge to the customer's existing account when the phone matches.
       const existingDebt = findDebtByPhone(phone);
-
       if (existingDebt) {
-        existingDebt.items = [...(existingDebt.items || []), lineItem];
-        existingDebt.totalOwed += totalAmount;
-        existingDebt.balance += totalAmount;
-        existingDebt.status = existingDebt.amountPaid > 0 ? 'Partial Paid' : 'Pending';
-        existingDebt.itemsSummary = existingDebt.itemsSummary
-          ? `${existingDebt.itemsSummary}; ${itemsSummary}`
-          : itemsSummary;
-        if (phone) existingDebt.phone = phone;
+        existingDebt.items = [...(existingDebt.items || []), ...lineItems];
+        existingDebt.totalOwed = Number(existingDebt.totalOwed || 0) + totalAmount;
+        existingDebt.balance = Number(existingDebt.balance || 0) + totalAmount;
+        existingDebt.status = Number(existingDebt.amountPaid || 0) > 0 ? 'Partial Paid' : 'Pending';
+        existingDebt.itemsSummary = existingDebt.itemsSummary ? `${existingDebt.itemsSummary}; ${itemsSummary}` : itemsSummary;
+        existingDebt.phone = phone;
         if (!existingDebt.customerName) existingDebt.customerName = name;
-        if (dueDate) existingDebt.dueDate = dueDate;
+        existingDebt.dueDate = dueDate;
         if (!existingDebt.ledger) existingDebt.ledger = [];
-        existingDebt.ledger.push({
-          id: 'ldg_' + Date.now(),
-          date: now.date,
-          time: now.time,
-          type: 'CHARGE',
-          description: itemsSummary,
-          items: [lineItem],
-          amount: totalAmount,
-          balanceAfter: existingDebt.balance,
-          ref: refCode
-        });
+        existingDebt.ledger.push({ id: 'ldg_' + Date.now(), date: now.date, time: now.time, type: 'CHARGE', description: itemsSummary, items: lineItems, amount: totalAmount, balanceAfter: existingDebt.balance, ref: refCode });
       } else {
-        state.debts.unshift({
-          id: 'debt_' + Date.now(),
-          receiptNo: refCode,
-          date: now.date,
-          time: now.time,
-          customerName: name,
-          phone,
-          dueDate,
-          items: [lineItem],
-          itemsSummary,
-          totalOwed: totalAmount,
-          amountPaid: 0,
-          balance: totalAmount,
-          status: 'Pending',
-          ledger: [
-            {
-              id: 'ldg_' + Date.now(),
-              date: now.date,
-              time: now.time,
-              type: 'CHARGE',
-              description: itemsSummary,
-              items: [lineItem],
-              amount: totalAmount,
-              balanceAfter: totalAmount,
-              ref: refCode
-            }
-          ]
-        });
+        state.debts.unshift({ id: 'debt_' + Date.now(), receiptNo: refCode, date: now.date, time: now.time, customerName: name, phone, dueDate, items: lineItems, itemsSummary, totalOwed: totalAmount, amountPaid: 0, balance: totalAmount, status: 'Pending', ledger: [{ id: 'ldg_' + Date.now(), date: now.date, time: now.time, type: 'CHARGE', description: itemsSummary, items: lineItems, amount: totalAmount, balanceAfter: totalAmount, ref: refCode }] });
       }
-
       saveData();
       state.newDebtModalOpen = false;
+      state.newDebtItems = [];
       render();
-      showToast(`Debt logged for ${name} (${itemQty}x ${itemName}).`);
+      showToast(`Debt logged for ${name}: ${lineItems.length} item/service line(s), total KES ${formatKES(totalAmount)}.`);
     }
 
     // =========================================================================
@@ -3428,7 +3424,7 @@
 
       const filteredItems = state.inventory.filter(item => {
         const matchesCat = state.checkoutCategory === 'All' || item.category === state.checkoutCategory;
-        const matchesSearch = item.name.toLowerCase().includes(query) || (item.sku && item.sku.toLowerCase().includes(query));
+        const matchesSearch = item.name.toLowerCase().includes(query) || (item.sku && item.sku.toLowerCase().includes(query)) || (item.barcode && String(item.barcode).toLowerCase().includes(query));
         return matchesCat && matchesSearch;
       });
 
@@ -4404,7 +4400,7 @@
                 Friday Individual Reminders
               </button>
               <button
-                onclick="state.newDebtModalOpen = true; render();"
+                onclick="state.newDebtItems = []; state.newDebtModalOpen = true; render();"
                 class="px-5 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-bold text-xs shadow-sm cursor-pointer"
               >
                 + Log New Customer Debt
@@ -4674,7 +4670,7 @@
 
         ${state.newDebtModalOpen ? `
           <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-            <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[88vh] overflow-y-auto p-5 border border-slate-200">
               <h3 class="text-lg font-extrabold text-slate-900">Log New Customer Credit</h3>
               <form onsubmit="createManualDebt(event)" class="mt-4 space-y-3">
                 <div>
@@ -4690,6 +4686,10 @@
                   <input id="new-debt-due-date" type="date" required min="${new Date().toISOString().slice(0,10)}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
                 <div>
+                  <label for="new-debt-item-type" class="block text-xs font-bold text-slate-700 mb-1">Item / Service Type</label>
+                  <select id="new-debt-item-type" onchange="filterManualDebtType(this.value)" class="w-full mb-2 px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                    <option value="All">All types</option><option value="Item">Items / Products</option><option value="Service">Services</option>
+                  </select>
                   <label for="new-debt-item-search" class="block text-xs font-bold text-slate-700 mb-1">Search Inventory Items / Cyber Services</label>
                   <input id="new-debt-item-search" type="search" oninput="filterNewDebtInventory(this.value)" placeholder="Type item or service name..." autocomplete="off" class="w-full mb-2 px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                   <select id="new-debt-item-select" onchange="populateManualDebtItemPrice()" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
@@ -4714,8 +4714,10 @@
                   <label class="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
                   <input id="new-debt-item-qty" type="number" min="1" value="1" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" />
                 </div>
-                <div class="pt-2 flex justify-end gap-2">
-                  <button type="button" onclick="state.newDebtModalOpen = false; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                <button type="button" onclick="addManualDebtItemSelection()" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">+ Add Selected Item / Service</button>
+                <div id="new-debt-selected-items" class="rounded-lg border border-slate-200 px-3 py-2 max-h-28 overflow-y-auto">${state.newDebtItems.map((it, idx) => `<div class="flex justify-between gap-3 text-xs border-b border-slate-100 py-1.5"><span>${it.qty} × ${it.name} @ KES ${formatKES(it.price)}</span><strong>KES ${formatKES(it.total)} <button type="button" onclick="removeManualDebtItem(${idx})" class="ml-2 text-red-600" aria-label="Remove item">×</button></strong></div>`).join('')}</div>
+                <div class="pt-2 flex justify-end gap-2 sticky bottom-0 bg-white border-t border-slate-100 mt-2">
+                  <button type="button" onclick="state.newDebtModalOpen = false; state.newDebtItems = []; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
                   <button type="submit" class="px-5 py-2 rounded-xl bg-brandBlue-600 text-white text-xs font-bold">Save Debt</button>
                 </div>
               </form>
