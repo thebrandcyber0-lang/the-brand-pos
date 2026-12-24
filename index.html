@@ -4491,7 +4491,9 @@
                   <tr class="bg-slate-50 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200">
                     <th class="py-3 px-4">Date</th>
                     <th class="py-3 px-4">Customer & Phone</th>
-                    <th class="py-3 px-4">Items (Qty & Price)</th>
+                    <th class="py-3 px-4">Item</th>
+                    <th class="py-3 px-4 text-right">Qty</th>
+                    <th class="py-3 px-4 text-right">Price (KES)</th>
                     <th class="py-3 px-4 text-right">Total (KES)</th>
                     <th class="py-3 px-4 text-right">Paid (KES)</th>
                     <th class="py-3 px-4 text-right">Balance (KES)</th>
@@ -4500,7 +4502,7 @@
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-sm">
                   ${filteredDebts.length === 0 ? `
-                    <tr><td colspan="7" class="py-10 text-center text-slate-400 text-xs">No customer debt records found.</td></tr>
+                    <tr><td colspan="9" class="py-10 text-center text-slate-400 text-xs">No customer debt records found.</td></tr>
                   ` : filteredDebts.map(d => {
                     const isPartial = d.balance > 0 && d.amountPaid > 0;
                     const itemsList = getDebtLineItems(d);
@@ -4517,11 +4519,17 @@
                         </td>
                         <td class="py-3 px-4 text-xs text-slate-700">
                           <div class="space-y-0.5 max-w-xs">
-                            ${itemsList.map(it => `
-                              <div class="font-mono text-[11px]">
-                                <span class="font-bold">${Number(it.qty) || 1}x</span> ${it.name} @ <span class="font-semibold">KES ${formatKES(it.price)}</span>
-                              </div>
-                            `).join('')}
+                            ${itemsList.map(it => `<div class="font-mono text-[11px] whitespace-nowrap">${it.name}</div>`).join('')}
+                          </div>
+                        </td>
+                        <td class="py-3 px-4 text-right text-xs font-mono">
+                          <div class="space-y-0.5">
+                            ${itemsList.map(it => `<div class="text-[11px] whitespace-nowrap">${Number(it.qty) || 1}</div>`).join('')}
+                          </div>
+                        </td>
+                        <td class="py-3 px-4 text-right text-xs font-mono">
+                          <div class="space-y-0.5">
+                            ${itemsList.map(it => `<div class="text-[11px] whitespace-nowrap">${formatKES(it.total || ((Number(it.qty) || 1) * (Number(it.price) || 0)))}</div>`).join('')}
                           </div>
                         </td>
                         <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap">${formatKES(d.totalOwed)}</td>
