@@ -2683,34 +2683,23 @@
       const safeName = debt.customerName.replace(/[^a-zA-Z0-9_-]/g, '_');
       const prefix = state.waImageModal.mode === 'acknowledgement' ? 'Payment_Ack' : 'Debt_Statement';
       const fileName = `${prefix}_${safeName}_${getNowFormatted().isoDate}.png`;
-      const caption = state.waImageModal.mode === 'acknowledgement' && state.waImageModal.paymentInfo
-        ? buildPaymentAcknowledgementText(debt, state.waImageModal.paymentInfo).replace(/\*/g, '')
-        : buildDebtStatementText(debt).replace(/\*/g, '');
-
       try {
         const res = await fetch(state.waImagePreviewUrl);
         const blob = await res.blob();
         const file = new File([blob], fileName, { type: 'image/png' });
 
+        // Share the PNG only: no title, text, or WhatsApp caption.
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: `${BUSINESS_INFO.name} - ${debt.customerName}`,
-            text: caption
-          });
+          await navigator.share({ files: [file] });
           showToast('Shared image via device share menu.');
           return;
         }
       } catch (_) {}
 
+      // Fallback: save the single PNG and open WhatsApp without prefilled wording.
       downloadWhatsAppImageFile();
       const waPhone = formatKenyanPhoneForWhatsApp(debt.phone);
-      const shortCaption = encodeURIComponent(
-        state.waImageModal.mode === 'acknowledgement' && state.waImageModal.paymentInfo
-          ? `Hello ${debt.customerName}, here is your payment acknowledgement of KES ${formatKES(state.waImageModal.paymentInfo.amountPaid)} from ${BUSINESS_INFO.name}. Remaining balance: KES ${formatKES(state.waImageModal.paymentInfo.balanceAfter)}. (Image saved to device)`
-          : `Hello ${debt.customerName}, your statement image from ${BUSINESS_INFO.name} has been saved. Current balance: KES ${formatKES(debt.balance)}.`
-      );
-      const url = waPhone ? `https://wa.me/${waPhone}?text=${shortCaption}` : `https://wa.me/?text=${shortCaption}`;
+      const url = waPhone ? `https://wa.me/${waPhone}` : 'https://wa.me/';
       window.open(url, '_blank', 'noopener,noreferrer');
     }
 
@@ -3992,13 +3981,13 @@
                 <div class="flex items-center gap-3">
                   ${state.customLogoSrc ? `<img src="${state.customLogoSrc}" alt="The Brand Cyber logo" class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white object-contain p-1 shrink-0">` : `<div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white flex items-center justify-center text-[#004aad] font-black text-xs text-center leading-tight shrink-0">THE<br>BRAND<br>CYBER</div>`}
                   <div class="min-w-0 flex-1">
-                    <h4 class="text-sm sm:text-lg font-extrabold leading-tight">${BUSINESS_INFO.name}</h4>
-                    <p class="text-[10px] sm:text-xs text-blue-100 mt-1">${BUSINESS_INFO.location}</p>
-                    <div class="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[9px] sm:text-[11px] text-white/95">
+                    <h4 class="text-[12px] sm:text-[14px] font-extrabold leading-tight tracking-tight whitespace-nowrap">${BUSINESS_INFO.name}</h4>
+                    <p class="text-[9px] sm:text-[11px] text-blue-100 mt-1">${BUSINESS_INFO.location}</p>
+                    <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1.5 text-[8px] sm:text-[10px] text-white/95">
                       <span>Tel: ${BUSINESS_INFO.tel}</span>
                       <span>Email: ${BUSINESS_INFO.email}</span>
                     </div>
-                    <p class="inline-flex w-fit max-w-full items-center mt-2 rounded-full bg-[#f37021] px-1.5 py-1 text-[7px] sm:text-[8px] leading-none font-bold text-white whitespace-normal break-words">
+                    <p class="block w-fit max-w-full mx-auto mt-2 rounded-full bg-[#f37021] px-2 py-1 text-[7px] sm:text-[8px] leading-tight font-bold text-white text-center whitespace-normal break-words">
                       ${isAck ? 'Payment acknowledgement' : 'Debt statement'} · ${isAck ? `${ack.date} ${ack.time}` : getNowFormatted().full}
                     </p>
                   </div>
