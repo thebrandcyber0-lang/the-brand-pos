@@ -2718,21 +2718,28 @@
       const itemLines = items.map(it => {
         const qty = Number(it.qty) || 1;
         const lineTotal = Number(it.total) || (qty * (Number(it.price) || 0));
-        return `${qty} x ${it.name} - KES ${formatKES(lineTotal)}`;
+        return `- ${it.name} (${qty}): KES ${formatKES(lineTotal)}`;
       });
+      const totalFromItems = items.reduce((sum, it) => {
+        const qty = Number(it.qty) || 1;
+        return sum + (Number(it.total) || qty * (Number(it.price) || 0));
+      }, 0);
+      const totalOwed = Number(debt.totalOwed) || totalFromItems;
+      const amountPaid = Number(debt.amountPaid) || 0;
+      const balanceDue = Math.max(0, Number.isFinite(Number(debt.balance)) && debt.balance !== null && debt.balance !== ''
+        ? Number(debt.balance) : totalOwed - amountPaid);
 
-      // A complete, customer-specific SMS reminder (not just a greeting).
       return [
         `Hello ${debt.customerName || 'Customer'},`,
-        `${BUSINESS_INFO.name}: This is a friendly reminder about your outstanding credit.`,
-        'DEBTS OWED:',
+        `This is ${BUSINESS_INFO.name}.`,
+        'A friendly reminder of your outstanding credit:',
         ...itemLines,
-        `Total debt: KES ${formatKES(Number(debt.totalOwed) || 0)}`,
-        `Total paid: KES ${formatKES(Number(debt.amountPaid) || 0)}`,
-        `BALANCE DUE: KES ${formatKES(Number(debt.balance) || 0)}`,
-        debt.dueDate ? `Please pay by ${debt.dueDate}.` : 'Kindly arrange payment at your earliest convenience.',
+        `Total debt: KES ${formatKES(totalOwed)}`,
+        `Total paid: KES ${formatKES(amountPaid)}`,
+        `BALANCE DUE: KES ${formatKES(balanceDue)}`,
+        debt.dueDate ? `Payment due date: ${debt.dueDate}` : 'Kindly arrange payment at your earliest convenience.',
         `Paybill: ${BUSINESS_INFO.paybill} | Account: ${BUSINESS_INFO.accountNumber}`,
-        'Thank you for shopping with us.'
+        'Thank you for choosing us.'
       ].join('\n');
     }
 
