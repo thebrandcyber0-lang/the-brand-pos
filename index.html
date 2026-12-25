@@ -2628,6 +2628,8 @@
     }
 
     async function openWhatsAppImageModal(debtId, mode = 'statement', paymentInfo = null) {
+      // Prevent rapid repeated clicks from starting duplicate image renders.
+      if (state.waImageGenerating) return;
       const debt = state.debts.find(d => d.id === debtId);
       if (!debt) return;
 
@@ -3996,7 +3998,7 @@
                       <span>Tel: ${BUSINESS_INFO.tel}</span>
                       <span>Email: ${BUSINESS_INFO.email}</span>
                     </div>
-                    <p class="inline-block mt-2 rounded-full bg-[#f37021] px-2.5 py-1 text-[9px] sm:text-[11px] font-bold text-white">
+                    <p class="inline-flex w-fit max-w-full items-center mt-2 rounded-full bg-[#f37021] px-2 py-1 text-[9px] sm:text-[10px] leading-tight font-bold text-white whitespace-normal break-words">
                       ${isAck ? 'Payment acknowledgement' : 'Debt statement'} · ${isAck ? `${ack.date} ${ack.time}` : getNowFormatted().full}
                     </p>
                   </div>
@@ -4055,12 +4057,12 @@
                   <div class="flex justify-between gap-3"><span class="text-slate-500">Paid so far</span><strong>KES ${formatKES(debt.amountPaid)}</strong></div>
                 </div>
 
-                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-3 py-3 sm:px-4 sm:py-4 text-white flex items-center justify-between gap-3">
-                  <span class="text-xs sm:text-sm font-extrabold">${isAck ? 'Balance remaining' : 'Balance due'}</span>
-                  <strong class="text-lg sm:text-2xl font-black tracking-tight">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
+                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-3 py-3 sm:px-4 sm:py-4 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
+                  <span class="text-xs sm:text-sm font-extrabold leading-snug">${isAck ? 'Balance remaining' : 'Balance due'}</span>
+                  <strong class="block w-full sm:w-auto text-left sm:text-right text-xl sm:text-2xl font-black tracking-tight leading-tight break-words [overflow-wrap:anywhere]">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
                 </div>
 
-                <p class="text-center text-[9px] sm:text-[11px] text-slate-500 leading-relaxed">${isAck ? 'Thank you for your payment and continued support.' : 'Kindly settle at your earliest convenience. Thank you for your business!'}</p>
+                ${isAck ? `<p class="text-center text-[9px] sm:text-[11px] text-slate-500 leading-relaxed">Thank you for your payment and continued support.</p>` : `<div class="text-center text-[9px] sm:text-[11px] text-slate-600 leading-relaxed"><p class="font-semibold">Paybill: 542542 · Acc: 130600 · Name: Hemstone</p><p class="mt-1 font-semibold">Thank you</p></div>`}
                 <div class="h-1.5 flex overflow-hidden rounded-full"><span class="w-2/3 bg-[#004aad]"></span><span class="flex-1 bg-[#f37021]"></span></div>
               </div>
             </div>
