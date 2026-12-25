@@ -2401,7 +2401,7 @@
       const debt = state.debts.find(d => d.id === debtId); if (!debt) return;
       const phone = normalizeKenyanPhone(debt.phone);
       if (!phone) { showToast('Enter a valid Kenyan mobile number (07..., 01... or +254...).', 'error'); return; }
-      const message = buildDebtStatementText(debt);
+      const message = channel === 'sms' ? buildDebtSMSText(debt) : buildDebtStatementText(debt);
       if (channel === 'whatsapp') window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
       else window.location.href = `sms:+${phone}?body=${encodeURIComponent(message)}`;
     }
@@ -2715,22 +2715,25 @@
 
     function buildDebtSMSText(debt) {
       const items = getDebtLineItems(debt);
-      const compactItems = items
-        .map(it => `${Number(it.qty) || 1}x ${it.name} @${formatKES(it.price)}`)
-        .join(', ');
-      const statusLabel = debt.balance <= 0
-        ? 'CLEARED'
-        : (debt.amountPaid > 0 ? 'PARTIAL PAID' : 'DUE');
+      const itemLines = items.map(it => {
+        const qty = Number(it.qty) || 1;
+        const lineTotal = Number(it.total) || (qty * (Number(it.price) || 0));
+        return `- ${qty} x ${it.name}: KES ${formatKES(lineTotal)}`;
+      });
 
-      return [
-        `SMS DEBT NOTICE - ${BUSINESS_INFO.name}`,
-        `Client: ${debt.customerName} (${statusLabel})`,
-        `Items: ${compactItems}`,
-        `Total: KES ${formatKES(debt.totalOwed)} | Paid: KES ${formatKES(debt.amountPaid)}`,
-        `BAL DUE: KES ${formatKES(debt.balance)}`,
-        `Paybill ${BUSINESS_INFO.paybill} | Acc ${BUSINESS_INFO.accountNumber} (${BUSINESS_INFO.accountName})`,
-        `Tel: ${BUSINESS_INFO.tel}`
-      ].join(' | ');
+      const messageLines = [
+        `Hello ${debt.customerName},`,
+        `${BUSINESS_INFO.name} would like to remind you of your outstanding credit balance.`,
+        'Your outstanding items are:',
+        ...itemLines,
+        `Total amount owed: KES ${formatKES(debt.totalOwed)}`,
+        `Amount paid: KES ${formatKES(debt.amountPaid)}`,
+        `TOTAL BALANCE DUE: KES ${formatKES(debt.balance)}`,
+        debt.dueDate ? `Kindly make payment by ${debt.dueDate}.` : 'Kindly arrange payment at your earliest convenience.',
+        `Paybill: ${BUSINESS_INFO.paybill} | Account: ${BUSINESS_INFO.accountNumber}`,
+        'Thank you for choosing us.'
+      ];
+      return messageLines.join('\n');
     }
 
     function buildPaymentAcknowledgementSMSText(debt, ack) {
