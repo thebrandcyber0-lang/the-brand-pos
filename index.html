@@ -3985,95 +3985,84 @@
               <button onclick="state.waImageModal = null; state.waImagePreviewUrl = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
 
-            <div id="wa-visual-card" class="bg-white rounded-2xl border-2 border-brandBlue-600 p-3 sm:p-5 space-y-2.5 sm:space-y-3.5 text-[11px] sm:text-xs text-slate-900">
-              <div class="flex items-start justify-between border-b border-slate-200 pb-2 sm:pb-3">
-                <div>
-                  <h4 class="text-sm sm:text-base font-extrabold text-brandBlue-700 uppercase">${BUSINESS_INFO.name}</h4>
-                  <p class="text-[9px] sm:text-[11px] text-slate-600">${BUSINESS_INFO.location} · Tel: ${BUSINESS_INFO.tel}</p>
-                </div>
-                <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
-                  isAck
-                    ? (ack.isPartial ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')
-                    : (debt.balance <= 0 ? 'bg-emerald-100 text-emerald-800' : isPartial ? 'bg-amber-100 text-amber-800' : 'bg-orange-100 text-brandOrange-700')
-                }">
-                  ${isAck ? (ack.isPartial ? 'Partial Paid' : 'Paid in Full') : (debt.balance <= 0 ? 'Cleared' : isPartial ? 'Partial Paid' : 'Pending')}
-                </span>
-              </div>
-
-              <div class="flex justify-between text-[10px] sm:text-xs bg-slate-50 p-2 sm:p-3 rounded-xl">
-                <div>
-                  <p class="text-[10px] font-bold uppercase text-slate-400">Customer</p>
-                  <p class="font-extrabold text-slate-900">${debt.customerName}</p>
-                  ${debt.phone ? `<p class="font-mono text-[11px] text-slate-600">${debt.phone}</p>` : ''}
-                </div>
-                <div class="text-right">
-                  <p class="text-[10px] font-bold uppercase text-slate-400">Date & Time</p>
-                  <p class="font-mono text-[11px] text-slate-700">${isAck ? `${ack.date} ${ack.time}` : getNowFormatted().full}</p>
-                </div>
-              </div>
-
-              ${isAck ? `
-                <div class="p-2.5 sm:p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1 sm:space-y-1.5 text-[10px] sm:text-xs">
-                  <p class="font-extrabold text-emerald-900 uppercase text-[11px]">Payment Acknowledgement</p>
-                  <div class="flex justify-between"><span>Amount Paid Now:</span><strong class="font-mono text-emerald-800">KES ${formatKES(ack.amountPaid)}</strong></div>
-                  <div class="flex justify-between"><span>Method:</span><strong class="font-mono">${ack.method}${ack.ref ? ` (${ack.ref})` : ''}</strong></div>
-                  <div class="flex justify-between"><span>Total Paid to Date:</span><strong class="font-mono">KES ${formatKES(debt.amountPaid)}</strong></div>
-                  <div class="flex justify-between pt-1.5 border-t border-emerald-200 text-sm">
-                    <span class="font-extrabold">${ack.isPartial ? 'Remaining Balance (Partial):' : 'Remaining Balance:'}</span>
-                    <strong class="font-mono ${ack.isPartial ? 'text-brandOrange-700' : 'text-emerald-700'}">KES ${formatKES(ack.balanceAfter)}</strong>
+            <div id="wa-visual-card" class="overflow-hidden rounded-xl bg-white text-slate-900 border border-slate-200 shadow-sm">
+              <div class="relative overflow-hidden bg-gradient-to-r from-[#003885] via-[#004aad] to-[#0b5ed7] px-4 py-4 sm:px-5 sm:py-5 text-white border-b-4 border-[#f37021]">
+                <div class="flex items-center gap-3">
+                  ${state.customLogoSrc ? `<img src="${state.customLogoSrc}" alt="The Brand Cyber logo" class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white object-contain p-1 shrink-0">` : `<div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white flex items-center justify-center text-[#004aad] font-black text-xs text-center leading-tight shrink-0">THE<br>BRAND<br>CYBER</div>`}
+                  <div class="min-w-0 flex-1">
+                    <h4 class="text-sm sm:text-lg font-extrabold leading-tight">${BUSINESS_INFO.name}</h4>
+                    <p class="text-[10px] sm:text-xs text-blue-100 mt-1">${BUSINESS_INFO.location}</p>
+                    <div class="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[9px] sm:text-[11px] text-white/95">
+                      <span>Tel: ${BUSINESS_INFO.tel}</span>
+                      <span>Email: ${BUSINESS_INFO.email}</span>
+                    </div>
+                    <p class="inline-block mt-2 rounded-full bg-[#f37021] px-2.5 py-1 text-[9px] sm:text-[11px] font-bold text-white">
+                      ${isAck ? 'Payment acknowledgement' : 'Debt statement'} · ${isAck ? `${ack.date} ${ack.time}` : getNowFormatted().full}
+                    </p>
                   </div>
                 </div>
-              ` : ''}
+              </div>
 
-              <div>
-                <p class="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Items (Qty · Item · Price)</p>
-                <div class="border border-slate-200 rounded-xl overflow-hidden text-[10px] sm:text-xs">
-                  <table class="w-full text-left border-collapse">
-                    <thead>
-                      <tr class="bg-slate-100 text-[10px] font-bold uppercase text-slate-600">
-                        <th class="py-1 px-1.5 sm:py-1.5 sm:px-2.5">Item</th>
-                        <th class="py-1 px-1 sm:py-1.5 sm:px-2 text-center">Qty</th>
-                        <th class="py-1 px-1 sm:py-1.5 sm:px-2 text-right">Price</th>
-                        <th class="py-1 px-1.5 sm:py-1.5 sm:px-2.5 text-right">Total</th>
+              <div class="p-3 sm:p-5 space-y-3 sm:space-y-4">
+                <div class="flex items-start justify-between gap-3">
+                  <div>
+                    <h5 class="text-base sm:text-xl font-extrabold text-[#003885]">${isAck ? 'Payment received' : `Hello ${debt.customerName},`}</h5>
+                    <p class="text-[10px] sm:text-xs text-slate-500 mt-1">${isAck ? 'Thank you. Here is your payment update.' : 'This is a friendly reminder of your outstanding balance.'}</p>
+                    ${debt.phone ? `<p class="text-[9px] sm:text-[10px] text-slate-500 mt-1">Customer tel: ${debt.phone}</p>` : ''}
+                  </div>
+                  <span class="shrink-0 rounded-full px-2 py-1 text-[9px] sm:text-[10px] font-extrabold uppercase ${
+                    isAck
+                      ? (ack.isPartial ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')
+                      : (debt.balance <= 0 ? 'bg-emerald-100 text-emerald-800' : isPartial ? 'bg-amber-100 text-amber-800' : 'bg-orange-100 text-[#c45a12]')
+                  }">${isAck ? (ack.isPartial ? 'Partial paid' : 'Paid in full') : (debt.balance <= 0 ? 'Cleared' : isPartial ? 'Partial paid' : 'Pending')}</span>
+                </div>
+
+                <div class="overflow-hidden rounded-lg border border-slate-200">
+                  <table class="w-full text-left border-collapse text-[10px] sm:text-xs">
+                    <thead class="bg-blue-50 text-[#003885]">
+                      <tr class="font-bold">
+                        <th class="py-2 px-2 sm:px-3">Item</th>
+                        <th class="py-2 px-1 text-center">Qty</th>
+                        <th class="py-2 px-1 text-right">Price</th>
+                        <th class="py-2 px-2 sm:px-3 text-right">Amount</th>
                       </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100">
+                    <tbody class="divide-y divide-slate-200">
                       ${items.map(it => {
                         const qty = Number(it.qty) || 1;
                         const price = Number(it.price) || 0;
                         const total = Number(it.total) || (qty * price);
-                        return `
-                          <tr>
-                            <td class="py-1 px-1.5 sm:py-1.5 sm:px-2.5 font-semibold">${it.name}</td>
-                            <td class="py-1 px-1 sm:py-1.5 sm:px-2 text-center font-mono">${qty}</td>
-                            <td class="py-1 px-1 sm:py-1.5 sm:px-2 text-right font-mono">${formatKES(price)}</td>
-                            <td class="py-1 px-1.5 sm:py-1.5 sm:px-2.5 text-right font-mono font-bold">${formatKES(total)}</td>
-                          </tr>
-                        `;
+                        return `<tr>
+                          <td class="py-2 px-2 sm:px-3 font-semibold">${it.name}</td>
+                          <td class="py-2 px-1 text-center font-mono">${qty}</td>
+                          <td class="py-2 px-1 text-right font-mono">KES ${formatKES(price)}</td>
+                          <td class="py-2 px-2 sm:px-3 text-right font-mono font-bold">KES ${formatKES(total)}</td>
+                        </tr>`;
                       }).join('')}
                     </tbody>
                   </table>
                 </div>
-              </div>
 
-              <div class="grid grid-cols-3 gap-1.5 sm:gap-2 pt-1.5 sm:pt-2 border-t border-slate-200 text-center text-[10px] sm:text-xs">
-                <div class="bg-slate-50 p-1.5 sm:p-2 rounded-lg">
-                  <p class="text-[10px] text-slate-500">Total Credit</p>
-                  <p class="font-mono font-extrabold">KES ${formatKES(debt.totalOwed)}</p>
-                </div>
-                <div class="bg-slate-50 p-1.5 sm:p-2 rounded-lg">
-                  <p class="text-[10px] text-slate-500">Paid</p>
-                  <p class="font-mono font-extrabold text-emerald-700">KES ${formatKES(debt.amountPaid)}</p>
-                </div>
-                <div class="bg-orange-50 p-1.5 sm:p-2 rounded-lg">
-                  <p class="text-[10px] text-brandOrange-700">Balance Due</p>
-                  <p class="font-mono font-extrabold text-brandOrange-700">KES ${formatKES(debt.balance)}</p>
-                </div>
-              </div>
+                ${isAck ? `
+                  <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 space-y-1 text-[10px] sm:text-xs">
+                    <div class="flex justify-between gap-2"><span>Amount paid now</span><strong>KES ${formatKES(ack.amountPaid)}</strong></div>
+                    <div class="flex justify-between gap-2"><span>Payment method</span><strong>${ack.method}${ack.ref ? ` (${ack.ref})` : ''}</strong></div>
+                  </div>
+                ` : ''}
 
-              <p class="text-[9px] sm:text-[10px] text-center text-slate-500 font-mono">
-                Paybill: ${BUSINESS_INFO.paybill} · Acc: ${BUSINESS_INFO.accountNumber} · Name: ${BUSINESS_INFO.accountName} · Thank you
-              </p>
+                <div class="space-y-1 px-2 text-[10px] sm:text-xs">
+                  <div class="flex justify-between gap-3"><span class="text-slate-500">Total owed</span><strong>KES ${formatKES(debt.totalOwed)}</strong></div>
+                  <div class="flex justify-between gap-3"><span class="text-slate-500">Paid so far</span><strong>KES ${formatKES(debt.amountPaid)}</strong></div>
+                </div>
+
+                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-3 py-3 sm:px-4 sm:py-4 text-white flex items-center justify-between gap-3">
+                  <span class="text-xs sm:text-sm font-extrabold">${isAck ? 'Balance remaining' : 'Balance due'}</span>
+                  <strong class="text-lg sm:text-2xl font-black tracking-tight">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
+                </div>
+
+                <p class="text-center text-[9px] sm:text-[11px] text-slate-500 leading-relaxed">${isAck ? 'Thank you for your payment and continued support.' : 'Kindly settle at your earliest convenience. Thank you for your business!'}</p>
+                <div class="h-1.5 flex overflow-hidden rounded-full"><span class="w-2/3 bg-[#004aad]"></span><span class="flex-1 bg-[#f37021]"></span></div>
+              </div>
             </div>
 
             ${state.waImageGenerating ? `
@@ -5734,16 +5723,11 @@
                 ` : (r.customerPhone ? '' : `<div class="text-center text-[9px]">Add phone number next time to collect loyalty points.</div>`)}
               </div>
 
-              <div class="mt-2 pt-2 border-t border-dashed border-slate-900 text-center space-y-0.5 text-[10px]">
-                <div>Thank you for shopping with us</div>
-                <div>${r.receiptNo}</div>
+              <div class="mt-2 pt-2 border-t border-dashed border-slate-900 text-center text-[10px] font-bold">
+                Paybill: 542542 · Acc: 130600 · Name: Hemstone
               </div>
-
-              <div class="mt-2 pt-2 border-t border-dashed border-slate-900 space-y-0.5 text-[10px]">
-                <div class="font-extrabold text-center">M-PESA PAYMENT DETAILS</div>
-                <div class="flex justify-between"><span>Paybill:</span><span>${BUSINESS_INFO.paybill}</span></div>
-                <div class="flex justify-between"><span>Account:</span><span>${BUSINESS_INFO.accountNumber}</span></div>
-                <div class="flex justify-between"><span>Account Name:</span><span>${BUSINESS_INFO.accountName}</span></div>
+              <div class="mt-1 text-center text-[10px] font-extrabold">
+                Thank you
               </div>
             </div>
 
