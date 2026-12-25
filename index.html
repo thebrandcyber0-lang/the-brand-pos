@@ -3998,8 +3998,8 @@
                 <div class="flex items-start justify-between gap-3">
                   <div>
                     <h5 class="text-base sm:text-xl font-extrabold text-[#003885]">${isAck ? 'Payment received' : `Hello ${debt.customerName},`}</h5>
+                    ${!isAck && debt.phone ? `<p class="text-[9px] sm:text-[10px] text-slate-500 mt-1">Customer tel: ${debt.phone}</p>` : ''}
                     <p class="text-[10px] sm:text-xs text-slate-500 mt-1">${isAck ? 'Thank you. Here is your payment update.' : 'This is a friendly reminder of your outstanding balance.'}</p>
-                    ${debt.phone ? `<p class="text-[9px] sm:text-[10px] text-slate-500 mt-1">Customer tel: ${debt.phone}</p>` : ''}
                   </div>
                   <span class="shrink-0 rounded-full px-2 py-1 text-[9px] sm:text-[10px] font-extrabold uppercase ${
                     isAck
@@ -4046,9 +4046,9 @@
                   <div class="flex justify-between gap-3"><span class="text-slate-500">Paid so far</span><strong>KES ${formatKES(debt.amountPaid)}</strong></div>
                 </div>
 
-                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-3 py-3 sm:px-4 sm:py-4 text-white flex flex-row items-center justify-between gap-2 min-w-0">
+                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-2 py-2 sm:px-3 sm:py-2 text-white flex flex-row items-center justify-between gap-2 min-w-0">
                   <span class="shrink-0 text-[10px] sm:text-sm font-extrabold leading-tight">${isAck ? 'Balance remaining' : 'Balance due'}</span>
-                  <strong class="min-w-0 text-right text-[clamp(0.75rem,3.5vw,1.5rem)] font-black tracking-tight leading-tight whitespace-nowrap">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
+                  <strong class="min-w-0 text-right text-[10px] sm:text-sm font-extrabold tracking-tight leading-tight whitespace-nowrap">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
                 </div>
 
                 ${isAck ? `<p class="text-center text-[9px] sm:text-[11px] text-slate-500 leading-relaxed">Thank you for your payment and continued support.</p>` : `<div class="text-center text-[9px] sm:text-[11px] text-slate-600 leading-relaxed"><p class="font-semibold">Paybill: 542542 · Acc: 130600 · Name: Hemstone</p><p class="mt-1 font-semibold">Thank you</p></div>`}
