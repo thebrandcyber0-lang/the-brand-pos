@@ -4026,8 +4026,8 @@
                         return `<tr>
                           <td class="py-2 px-2 sm:px-3 font-semibold">${it.name}</td>
                           <td class="py-2 px-1 text-center font-mono">${qty}</td>
-                          <td class="py-2 px-1 text-right font-mono">${formatKES(price)}</td>
-                          <td class="py-2 px-2 sm:px-3 text-right font-mono font-bold">${formatKES(total)}</td>
+                          <td class="py-2 px-1 text-right font-mono">${price.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                          <td class="py-2 px-2 sm:px-3 text-right font-mono font-bold">${total.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                         </tr>`;
                       }).join('')}
                     </tbody>
