@@ -496,6 +496,8 @@
       activeDebtModal: null,
       activeDebtHistoryModal: null,
       newDebtModalOpen: false,
+      newDebtCustomerName: '',
+      newDebtCustomerPhone: '',
       newDebtItems: [],
       editDebtModalId: null,
       editDebtCustomerName: '',
@@ -2914,6 +2916,9 @@
     }
 
     function addManualDebtItemSelection() {
+      // Preserve the customer details throughout item selection and list updates.
+      state.newDebtCustomerName = document.getElementById('new-debt-name')?.value || state.newDebtCustomerName || '';
+      state.newDebtCustomerPhone = document.getElementById('new-debt-phone')?.value || state.newDebtCustomerPhone || '';
       const select = document.getElementById('new-debt-item-select');
       const selectedItemId = select ? select.value : '';
       const selectedItem = state.inventory.find(i => String(i.id) === String(selectedItemId));
@@ -2929,6 +2934,8 @@
       state.newDebtItems.push({ name: itemName, qty, price: itemPrice, total: qty * itemPrice });
       const list = document.getElementById('new-debt-selected-items');
       if (list) list.innerHTML = renderManualDebtSelectedItemsMarkup();
+      const customerNameInput = document.getElementById('new-debt-name'); if (customerNameInput) customerNameInput.value = state.newDebtCustomerName;
+      const customerPhoneInput = document.getElementById('new-debt-phone'); if (customerPhoneInput) customerPhoneInput.value = state.newDebtCustomerPhone;
       if (select) select.value = '';
       const customName = document.getElementById('new-debt-custom-item-name'); if (customName) customName.value = '';
       const customPrice = document.getElementById('new-debt-custom-item-price'); if (customPrice) customPrice.value = '';
@@ -2944,8 +2951,8 @@
 
     function createManualDebt(e) {
       e.preventDefault();
-      const name = document.getElementById('new-debt-name').value.trim();
-      const phone = normalizeKenyanPhone(document.getElementById('new-debt-phone').value.trim());
+      const name = (document.getElementById('new-debt-name')?.value || state.newDebtCustomerName || '').trim();
+      const phone = normalizeKenyanPhone((document.getElementById('new-debt-phone')?.value || state.newDebtCustomerPhone || '').trim());
       const dueDate = '';
       if (!name || !phone || !state.newDebtItems.length) {
         showToast('Enter customer details, then add at least one priced item/service.', 'error');
@@ -2973,6 +2980,8 @@
       }
       saveData();
       state.newDebtModalOpen = false;
+      state.newDebtCustomerName = '';
+      state.newDebtCustomerPhone = '';
       state.newDebtItems = [];
       render();
       showToast(`Debt logged for ${name}: ${lineItems.length} item/service line(s), total KES ${formatKES(totalAmount)}.`);
@@ -4411,7 +4420,7 @@
                 Friday Individual Reminders
               </button>
               <button
-                onclick="state.newDebtItems = []; state.newDebtModalOpen = true; render();"
+                onclick="state.newDebtItems = []; state.newDebtCustomerName = ''; state.newDebtCustomerPhone = ''; state.newDebtModalOpen = true; render();"
                 class="px-5 py-2.5 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white font-bold text-xs shadow-sm cursor-pointer"
               >
                 + Log New Customer Debt
@@ -4694,11 +4703,11 @@
               <form onsubmit="createManualDebt(event)" class="mt-4 space-y-3">
                 <div>
                   <label class="block text-xs font-bold text-slate-700 mb-1">Customer Name *</label>
-                  <input id="new-debt-name" type="text" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <input id="new-debt-name" type="text" required oninput="state.newDebtCustomerName = this.value" value="${String(state.newDebtCustomerName || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
-                  <input id="new-debt-phone" type="tel" required placeholder="e.g. 0712 345 678" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
+                  <input id="new-debt-phone" type="tel" required oninput="state.newDebtCustomerPhone = this.value" value="${String(state.newDebtCustomerPhone || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" placeholder="e.g. 0712 345 678" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
                 <div>
                   <label for="new-debt-item-type" class="block text-xs font-bold text-slate-700 mb-1">Item / Service Type</label>
@@ -4730,7 +4739,7 @@
                 <button type="button" onclick="addManualDebtItemSelection()" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">+ Add Custom Item / Service</button>
                 <div id="new-debt-selected-items" class="rounded-lg border border-slate-200 px-3 py-2 max-h-44 overflow-y-auto">${renderManualDebtSelectedItemsMarkup()}</div>
                 <div class="pt-2 flex justify-end gap-2 sticky bottom-0 bg-white border-t border-slate-100 mt-2">
-                  <button type="button" onclick="state.newDebtModalOpen = false; state.newDebtItems = []; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                  <button type="button" onclick="state.newDebtModalOpen = false; state.newDebtCustomerName = ''; state.newDebtCustomerPhone = ''; state.newDebtItems = []; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
                   <button type="submit" class="px-5 py-2 rounded-xl bg-brandBlue-600 text-white text-xs font-bold">Save Debt</button>
                 </div>
               </form>
