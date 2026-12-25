@@ -3988,9 +3988,7 @@
             <div class="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
                 <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">WhatsApp Image Generator</span>
-                <h3 class="text-lg font-extrabold text-slate-900">
-                  ${isAck ? 'Payment Acknowledgement Image' : 'Debt Statement Image'}
-                </h3>
+                ${isAck ? '<h3 class="text-lg font-extrabold text-slate-900">Payment Acknowledgement Image</h3>' : ''}
               </div>
               <button onclick="state.waImageModal = null; state.waImagePreviewUrl = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
