@@ -3985,11 +3985,11 @@
               <button onclick="state.waImageModal = null; state.waImagePreviewUrl = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
 
-            <div id="wa-visual-card" class="bg-white rounded-2xl border-2 border-brandBlue-600 p-5 space-y-3.5 text-slate-900">
-              <div class="flex items-start justify-between border-b border-slate-200 pb-3">
+            <div id="wa-visual-card" class="bg-white rounded-2xl border-2 border-brandBlue-600 p-3 sm:p-5 space-y-2.5 sm:space-y-3.5 text-[11px] sm:text-xs text-slate-900">
+              <div class="flex items-start justify-between border-b border-slate-200 pb-2 sm:pb-3">
                 <div>
-                  <h4 class="text-base font-extrabold text-brandBlue-700 uppercase">${BUSINESS_INFO.name}</h4>
-                  <p class="text-[11px] text-slate-600">${BUSINESS_INFO.location} · Tel: ${BUSINESS_INFO.tel}</p>
+                  <h4 class="text-sm sm:text-base font-extrabold text-brandBlue-700 uppercase">${BUSINESS_INFO.name}</h4>
+                  <p class="text-[9px] sm:text-[11px] text-slate-600">${BUSINESS_INFO.location} · Tel: ${BUSINESS_INFO.tel}</p>
                 </div>
                 <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
                   isAck
@@ -4000,7 +4000,7 @@
                 </span>
               </div>
 
-              <div class="flex justify-between text-xs bg-slate-50 p-3 rounded-xl">
+              <div class="flex justify-between text-[10px] sm:text-xs bg-slate-50 p-2 sm:p-3 rounded-xl">
                 <div>
                   <p class="text-[10px] font-bold uppercase text-slate-400">Customer</p>
                   <p class="font-extrabold text-slate-900">${debt.customerName}</p>
@@ -4013,7 +4013,7 @@
               </div>
 
               ${isAck ? `
-                <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5 text-xs">
+                <div class="p-2.5 sm:p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1 sm:space-y-1.5 text-[10px] sm:text-xs">
                   <p class="font-extrabold text-emerald-900 uppercase text-[11px]">Payment Acknowledgement</p>
                   <div class="flex justify-between"><span>Amount Paid Now:</span><strong class="font-mono text-emerald-800">KES ${formatKES(ack.amountPaid)}</strong></div>
                   <div class="flex justify-between"><span>Method:</span><strong class="font-mono">${ack.method}${ack.ref ? ` (${ack.ref})` : ''}</strong></div>
@@ -4027,14 +4027,14 @@
 
               <div>
                 <p class="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Items (Qty · Item · Price)</p>
-                <div class="border border-slate-200 rounded-xl overflow-hidden text-xs">
+                <div class="border border-slate-200 rounded-xl overflow-hidden text-[10px] sm:text-xs">
                   <table class="w-full text-left border-collapse">
                     <thead>
                       <tr class="bg-slate-100 text-[10px] font-bold uppercase text-slate-600">
-                        <th class="py-1.5 px-2.5">Item</th>
-                        <th class="py-1.5 px-2 text-center">Qty</th>
-                        <th class="py-1.5 px-2 text-right">Price</th>
-                        <th class="py-1.5 px-2.5 text-right">Total</th>
+                        <th class="py-1 px-1.5 sm:py-1.5 sm:px-2.5">Item</th>
+                        <th class="py-1 px-1 sm:py-1.5 sm:px-2 text-center">Qty</th>
+                        <th class="py-1 px-1 sm:py-1.5 sm:px-2 text-right">Price</th>
+                        <th class="py-1 px-1.5 sm:py-1.5 sm:px-2.5 text-right">Total</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
@@ -4044,10 +4044,10 @@
                         const total = Number(it.total) || (qty * price);
                         return `
                           <tr>
-                            <td class="py-1.5 px-2.5 font-semibold">${it.name}</td>
-                            <td class="py-1.5 px-2 text-center font-mono">${qty}</td>
-                            <td class="py-1.5 px-2 text-right font-mono">${formatKES(price)}</td>
-                            <td class="py-1.5 px-2.5 text-right font-mono font-bold">${formatKES(total)}</td>
+                            <td class="py-1 px-1.5 sm:py-1.5 sm:px-2.5 font-semibold">${it.name}</td>
+                            <td class="py-1 px-1 sm:py-1.5 sm:px-2 text-center font-mono">${qty}</td>
+                            <td class="py-1 px-1 sm:py-1.5 sm:px-2 text-right font-mono">${formatKES(price)}</td>
+                            <td class="py-1 px-1.5 sm:py-1.5 sm:px-2.5 text-right font-mono font-bold">${formatKES(total)}</td>
                           </tr>
                         `;
                       }).join('')}
@@ -4056,22 +4056,22 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-center text-xs">
-                <div class="bg-slate-50 p-2 rounded-lg">
+              <div class="grid grid-cols-3 gap-1.5 sm:gap-2 pt-1.5 sm:pt-2 border-t border-slate-200 text-center text-[10px] sm:text-xs">
+                <div class="bg-slate-50 p-1.5 sm:p-2 rounded-lg">
                   <p class="text-[10px] text-slate-500">Total Credit</p>
                   <p class="font-mono font-extrabold">KES ${formatKES(debt.totalOwed)}</p>
                 </div>
-                <div class="bg-slate-50 p-2 rounded-lg">
+                <div class="bg-slate-50 p-1.5 sm:p-2 rounded-lg">
                   <p class="text-[10px] text-slate-500">Paid</p>
                   <p class="font-mono font-extrabold text-emerald-700">KES ${formatKES(debt.amountPaid)}</p>
                 </div>
-                <div class="bg-orange-50 p-2 rounded-lg">
+                <div class="bg-orange-50 p-1.5 sm:p-2 rounded-lg">
                   <p class="text-[10px] text-brandOrange-700">Balance Due</p>
                   <p class="font-mono font-extrabold text-brandOrange-700">KES ${formatKES(debt.balance)}</p>
                 </div>
               </div>
 
-              <p class="text-[10px] text-center text-slate-500 font-mono">
+              <p class="text-[9px] sm:text-[10px] text-center text-slate-500 font-mono">
                 Paybill: ${BUSINESS_INFO.paybill} · Acc: ${BUSINESS_INFO.accountNumber} · Name: ${BUSINESS_INFO.accountName} · Thank you
               </p>
             </div>
