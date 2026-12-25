@@ -3987,7 +3987,7 @@
               <button onclick="state.waImageModal = null; state.waImagePreviewUrl = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
 
-            <div id="wa-visual-card" class="overflow-hidden rounded-xl bg-white text-slate-900 border border-slate-200 shadow-sm">
+            <div id="wa-visual-card" class="${state.waImagePreviewUrl ? 'hidden' : ''} overflow-hidden rounded-xl bg-white text-slate-900 border border-slate-200 shadow-sm">
               <div class="relative overflow-hidden bg-gradient-to-r from-[#003885] via-[#004aad] to-[#0b5ed7] px-4 py-4 sm:px-5 sm:py-5 text-white border-b-4 border-[#f37021]">
                 <div class="flex items-center gap-3">
                   ${state.customLogoSrc ? `<img src="${state.customLogoSrc}" alt="The Brand Cyber logo" class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white object-contain p-1 shrink-0">` : `<div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white flex items-center justify-center text-[#004aad] font-black text-xs text-center leading-tight shrink-0">THE<br>BRAND<br>CYBER</div>`}
@@ -3998,7 +3998,7 @@
                       <span>Tel: ${BUSINESS_INFO.tel}</span>
                       <span>Email: ${BUSINESS_INFO.email}</span>
                     </div>
-                    <p class="inline-flex w-fit max-w-full items-center mt-2 rounded-full bg-[#f37021] px-2 py-1 text-[9px] sm:text-[10px] leading-tight font-bold text-white whitespace-normal break-words">
+                    <p class="inline-flex w-fit max-w-full items-center mt-2 rounded-full bg-[#f37021] px-1.5 py-1 text-[7px] sm:text-[8px] leading-none font-bold text-white whitespace-normal break-words">
                       ${isAck ? 'Payment acknowledgement' : 'Debt statement'} · ${isAck ? `${ack.date} ${ack.time}` : getNowFormatted().full}
                     </p>
                   </div>
@@ -4057,9 +4057,9 @@
                   <div class="flex justify-between gap-3"><span class="text-slate-500">Paid so far</span><strong>KES ${formatKES(debt.amountPaid)}</strong></div>
                 </div>
 
-                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-3 py-3 sm:px-4 sm:py-4 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
-                  <span class="text-xs sm:text-sm font-extrabold leading-snug">${isAck ? 'Balance remaining' : 'Balance due'}</span>
-                  <strong class="block w-full sm:w-auto text-left sm:text-right text-xl sm:text-2xl font-black tracking-tight leading-tight break-words [overflow-wrap:anywhere]">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
+                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-3 py-3 sm:px-4 sm:py-4 text-white flex flex-row items-center justify-between gap-2 min-w-0">
+                  <span class="shrink-0 text-[10px] sm:text-sm font-extrabold leading-tight">${isAck ? 'Balance remaining' : 'Balance due'}</span>
+                  <strong class="min-w-0 text-right text-[clamp(0.75rem,3.5vw,1.5rem)] font-black tracking-tight leading-tight whitespace-nowrap">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
                 </div>
 
                 ${isAck ? `<p class="text-center text-[9px] sm:text-[11px] text-slate-500 leading-relaxed">Thank you for your payment and continued support.</p>` : `<div class="text-center text-[9px] sm:text-[11px] text-slate-600 leading-relaxed"><p class="font-semibold">Paybill: 542542 · Acc: 130600 · Name: Hemstone</p><p class="mt-1 font-semibold">Thank you</p></div>`}
