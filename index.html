@@ -2650,21 +2650,37 @@
         }
 
         try {
+          // Capture the statement from a fixed viewport origin. The live card is
+          // inside a scrollable modal; capturing it at its on-screen coordinates
+          // can make html2canvas include a changing vertical offset after render.
+          const captureWidth = Math.ceil(cardEl.getBoundingClientRect().width || cardEl.offsetWidth);
+          const captureHeight = Math.ceil(cardEl.scrollHeight);
           const canvas = await html2canvas(cardEl, {
             scale: 2,
             useCORS: true,
             backgroundColor: '#ffffff',
             scrollX: 0,
             scrollY: 0,
-            windowWidth: cardEl.scrollWidth,
-            windowHeight: cardEl.scrollHeight,
+            x: 0,
+            y: 0,
+            width: captureWidth,
+            height: captureHeight,
+            windowWidth: Math.max(document.documentElement.clientWidth, captureWidth),
+            windowHeight: Math.max(document.documentElement.clientHeight, captureHeight),
             onclone: (clonedDoc) => {
               const clonedCard = clonedDoc.getElementById('wa-visual-card');
               if (clonedCard) {
+                clonedCard.style.position = 'fixed';
+                clonedCard.style.top = '0px';
+                clonedCard.style.left = '0px';
+                clonedCard.style.right = 'auto';
+                clonedCard.style.bottom = 'auto';
+                clonedCard.style.width = `${captureWidth}px`;
+                clonedCard.style.maxWidth = 'none';
+                clonedCard.style.margin = '0';
                 clonedCard.style.transform = 'none';
                 clonedCard.style.animation = 'none';
                 clonedCard.style.transition = 'none';
-                clonedCard.style.marginTop = '0';
               }
             }
           });
