@@ -2718,22 +2718,22 @@
       const itemLines = items.map(it => {
         const qty = Number(it.qty) || 1;
         const lineTotal = Number(it.total) || (qty * (Number(it.price) || 0));
-        return `- ${qty} x ${it.name}: KES ${formatKES(lineTotal)}`;
+        return `${qty} x ${it.name} - KES ${formatKES(lineTotal)}`;
       });
 
-      const messageLines = [
-        `Hello ${debt.customerName},`,
-        `${BUSINESS_INFO.name} would like to remind you of your outstanding credit balance.`,
-        'Your outstanding items are:',
+      // A complete, customer-specific SMS reminder (not just a greeting).
+      return [
+        `Hello ${debt.customerName || 'Customer'},`,
+        `${BUSINESS_INFO.name}: This is a friendly reminder about your outstanding credit.`,
+        'DEBTS OWED:',
         ...itemLines,
-        `Total amount owed: KES ${formatKES(debt.totalOwed)}`,
-        `Amount paid: KES ${formatKES(debt.amountPaid)}`,
-        `TOTAL BALANCE DUE: KES ${formatKES(debt.balance)}`,
-        debt.dueDate ? `Kindly make payment by ${debt.dueDate}.` : 'Kindly arrange payment at your earliest convenience.',
+        `Total debt: KES ${formatKES(Number(debt.totalOwed) || 0)}`,
+        `Total paid: KES ${formatKES(Number(debt.amountPaid) || 0)}`,
+        `BALANCE DUE: KES ${formatKES(Number(debt.balance) || 0)}`,
+        debt.dueDate ? `Please pay by ${debt.dueDate}.` : 'Kindly arrange payment at your earliest convenience.',
         `Paybill: ${BUSINESS_INFO.paybill} | Account: ${BUSINESS_INFO.accountNumber}`,
-        'Thank you for choosing us.'
-      ];
-      return messageLines.join('\n');
+        'Thank you for shopping with us.'
+      ].join('\n');
     }
 
     function buildPaymentAcknowledgementSMSText(debt, ack) {
