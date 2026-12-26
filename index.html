@@ -1941,7 +1941,16 @@
           margin: [10, 12, 14, 12],
           filename: `${fileName}.pdf`,
           image: { type: 'jpeg', quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff', scrollY: 0 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            backgroundColor: '#ffffff',
+            scrollX: 0,
+            scrollY: 0,
+            width: 1032,
+            windowWidth: 1200
+          },
           pagebreak: { mode: ['css', 'legacy'], avoid: ['.keep', 'tr', 'thead', '.chart-card', '.cover-banner'] },
           jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
         };
@@ -5662,7 +5671,8 @@
             </div>
           </div>
 
-          <div id="report-printable" class="bg-slate-50 p-4 sm:p-5 rounded-2xl space-y-5">
+          <div class="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-50 shadow-xs">
+            <div id="report-printable" class="bg-slate-50 p-5 rounded-2xl space-y-5 min-w-[1040px]">
             <div class="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-200">
               <div class="flex items-center gap-3">
                 ${BrandLogoSVG("w-12 h-12 shrink-0")}
@@ -5681,7 +5691,7 @@
               <strong>Note:</strong> Income received includes Cash/M-PESA checkout sales plus customer debt repayments. Credit sales are tracked separately as On-Debt sales; repayments are not double-counted as new product sales.
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="grid grid-cols-4 gap-3">
               ${metric('Income Received', fmt(incomeReceived), 'Cash/M-PESA + debt repayments', 'border-emerald-500')}
               ${metric('Sales Made', fmt(salesMade), `${orderCount} orders · ${itemCount} items`, 'border-brandBlue-600')}
               ${metric('Cost of Goods (Expenses)', fmt(costOfGoods), 'Recorded purchase costs', 'border-brandOrange-500')}
@@ -5693,7 +5703,7 @@
             </div>
 
             <!-- PIE CHARTS SECTION -->
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="grid grid-cols-3 gap-4">
               <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
                 <h3 class="text-sm font-extrabold text-brandBlue-900 mb-3 pb-2 border-b border-slate-100">Payment Method Mix</h3>
                 ${paymentPie}
@@ -5727,7 +5737,7 @@
             </div>
 
             <!-- PROFITABILITY TABLES -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="grid grid-cols-2 gap-4">
               <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
                 <div class="px-4 py-3 border-b border-slate-100 bg-slate-50">
                   <h3 class="text-sm font-extrabold text-brandBlue-900">Product Profitability</h3>
@@ -5799,6 +5809,7 @@
             </section>
 
             <p class="text-[11px] text-slate-400">*Product and category profit margins use recorded purchase costs only. N/A indicates missing purchase cost.</p>
+            </div>
           </div>
         </div>
       `;
