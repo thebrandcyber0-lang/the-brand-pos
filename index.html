@@ -2931,7 +2931,7 @@
         return '<p class="text-xs text-slate-400 py-2">No items added yet.</p>';
       }
       const rows = state.newDebtItems.map((it, idx) => `
-        <div class="grid grid-cols-[minmax(0,1fr)_72px_76px] gap-2 items-center text-xs py-2 border-b border-slate-100">
+        <div class="manual-debt-line-item grid grid-cols-[minmax(0,1fr)_72px_76px] gap-2 items-center text-xs py-2 border-b border-slate-100" data-debt-item="${encodeURIComponent(JSON.stringify({name: it.name, qty: Number(it.qty) || 1, price: Number(it.price) || 0, total: Number(it.total) || ((Number(it.qty) || 1) * (Number(it.price) || 0))}))}">
           <span class="min-w-0 break-words">${it.name}<button type="button" onclick="removeManualDebtItem(${idx})" class="ml-1 text-red-600 font-bold" aria-label="Remove item">×</button></span>
           <span class="text-center">${Number(it.qty) || 1}</span>
           <span class="text-right font-semibold">KES ${formatKES(it.total)}</span>
@@ -2956,7 +2956,8 @@
       const selectedItem = state.inventory.find(i => String(i.id) === String(selectedItemId));
       const customItemName = String(document.getElementById('new-debt-custom-item-name')?.value || '').trim();
       const customItemPrice = Number(document.getElementById('new-debt-custom-item-price')?.value);
-      const qty = Math.max(1, parseInt(document.getElementById('new-debt-item-qty')?.value, 10) || 1);
+      const qtyInputId = selectedItem ? 'new-debt-item-qty' : 'new-debt-custom-item-qty';
+      const qty = Math.max(1, parseInt(document.getElementById(qtyInputId)?.value, 10) || 1);
       const itemName = selectedItem ? selectedItem.name : customItemName;
       const itemPrice = selectedItem ? (Number(selectedItem.sellPrice) || 0) : customItemPrice;
       if (!itemName || !Number.isFinite(itemPrice) || itemPrice <= 0) {
@@ -2971,6 +2972,7 @@
       if (select) select.value = '';
       const customName = document.getElementById('new-debt-custom-item-name'); if (customName) customName.value = '';
       const customPrice = document.getElementById('new-debt-custom-item-price'); if (customPrice) customPrice.value = '';
+      const customQty = document.getElementById('new-debt-custom-item-qty'); if (customQty) customQty.value = '1';
       const qtyInput = document.getElementById('new-debt-item-qty'); if (qtyInput) qtyInput.value = '1';
       showToast(`${itemName} added. Select another item or service if needed.`);
     }
@@ -2986,11 +2988,21 @@
       const name = (document.getElementById('new-debt-name')?.value || state.newDebtCustomerName || '').trim();
       const phone = normalizeKenyanPhone((document.getElementById('new-debt-phone')?.value || state.newDebtCustomerPhone || '').trim());
       const dueDate = '';
-      if (!name || !phone || !state.newDebtItems.length) {
+      // The visible debt summary is the user's confirmation of added lines.
+      // Recover its entries if another render/session update has cleared the in-memory array.
+      let lineItems = Array.isArray(state.newDebtItems) ? state.newDebtItems.map(it => ({...it})) : [];
+      if (!lineItems.length) {
+        const summary = document.getElementById('new-debt-selected-items');
+        lineItems = Array.from(summary?.querySelectorAll('[data-debt-item]') || []).map(row => {
+          try { return JSON.parse(decodeURIComponent(row.getAttribute('data-debt-item') || '')); }
+          catch (_) { return null; }
+        }).filter(it => it && String(it.name || '').trim() && Number(it.qty) > 0 && Number(it.price) > 0);
+        if (lineItems.length) state.newDebtItems = lineItems.map(it => ({...it}));
+      }
+      if (!name || !phone || !lineItems.length) {
         showToast('Enter customer details, then add at least one priced item/service.', 'error');
         return;
       }
-      const lineItems = state.newDebtItems.map(it => ({...it}));
       const totalAmount = lineItems.reduce((sum, it) => sum + Number(it.total || 0), 0);
       const itemsSummary = lineItems.map(it => `${it.qty}x ${it.name} @ KES ${formatKES(it.price)} (= KES ${formatKES(it.total)})`).join('; ');
       const now = getNowFormatted();
@@ -4759,9 +4771,10 @@
                     <p class="text-xs font-extrabold text-brandBlue-900">Add an item not in Inventory</p>
                     <p class="text-[10px] text-slate-500">Use this for a one-off item or service that is not listed above.</p>
                   </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div class="grid grid-cols-[minmax(0,1fr)_76px] sm:grid-cols-[minmax(0,1fr)_90px] gap-2">
                     <input id="new-debt-custom-item-name" type="text" placeholder="Item / service name" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs" />
-                    <input id="new-debt-custom-item-price" type="number" min="0.01" step="0.01" placeholder="Unit price (KES) for new item" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono" />
+                    <input id="new-debt-custom-item-qty" type="number" min="1" step="1" value="1" aria-label="Custom item quantity" placeholder="Qty" class="w-full px-2 py-2 rounded-lg border border-slate-200 text-xs text-center font-mono" />
+                    <input id="new-debt-custom-item-price" type="number" min="0.01" step="0.01" placeholder="Unit price (KES) for new item" class="w-full col-span-2 px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono" />
                   </div>
                   <p class="text-[10px] text-slate-500">Enter a price only for items not saved in Inventory.</p>
                 </div>
