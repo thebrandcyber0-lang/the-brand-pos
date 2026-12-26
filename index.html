@@ -1588,29 +1588,51 @@
 
       const dateToISO = value => {
         if (!value) return '';
-        if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
-        const m = String(value).match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
-        return m ? `${m[3]}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}` : '';
+        const str = String(value).trim();
+        const isoMatch = str.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
+        if (isoMatch) {
+          return `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, '0')}-${String(isoMatch[3]).padStart(2, '0')}`;
+        }
+        const dmyMatch = str.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+        if (dmyMatch) {
+          return `${dmyMatch[3]}-${String(dmyMatch[2]).padStart(2, '0')}-${String(dmyMatch[1]).padStart(2, '0')}`;
+        }
+        const parsed = new Date(str);
+        if (!isNaN(parsed.getTime())) {
+          const y = parsed.getFullYear();
+          const m = String(parsed.getMonth() + 1).padStart(2, '0');
+          const d = String(parsed.getDate()).padStart(2, '0');
+          return `${y}-${m}-${d}`;
+        }
+        return '';
       };
 
       const debtRows = (state.debts || []).map(debt => {
-        const ledger = (debt.ledger || []).filter(entry => {
-          const iso = dateToISO(entry.isoDate || entry.date);
+        const originalLedger = Array.isArray(debt.ledger) ? debt.ledger : [];
+        const ledger = originalLedger.filter(entry => {
+          const iso = dateToISO(entry.isoDate || entry.date || debt.isoDate || debt.date);
           if (!fromDate && !toDate) return true;
           return Boolean(iso) && (!fromDate || iso >= fromDate) && (!toDate || iso <= toDate);
         });
         const debtDate = dateToISO(debt.isoDate || debt.date);
-        const debtDateInPeriod = Boolean(debtDate) && (!fromDate || debtDate >= fromDate) && (!toDate || debtDate <= toDate);
-        const hasOriginalLedger = Array.isArray(debt.ledger) && debt.ledger.length > 0;
+        const debtDateInPeriod = (!fromDate && !toDate)
+          ? true
+          : Boolean(debtDate) && (!fromDate || debtDate >= fromDate) && (!toDate || debtDate <= toDate);
         const chargeEntries = ledger.filter(x => String(x.type || '').toUpperCase() === 'CHARGE');
         const paymentEntries = ledger.filter(x => String(x.type || '').toUpperCase() === 'PAYMENT');
-        const taken = chargeEntries.length
-          ? chargeEntries.reduce((n,x) => n + Math.max(0, Number(x.amount || 0)), 0)
-          : (!hasOriginalLedger && debtDateInPeriod ? Math.max(0, Number(debt.totalOwed ?? debt.amountDue ?? debt.amount ?? 0)) : 0);
-        const repaid = paymentEntries.length
-          ? paymentEntries.reduce((n,x) => n + Math.max(0, Number(x.amount || 0)), 0)
-          : (!hasOriginalLedger && debtDateInPeriod ? Math.max(0, Number(debt.amountPaid || 0)) : 0);
-        const hasPeriodActivity = ledger.length > 0 || (!hasOriginalLedger && debtDateInPeriod);
+        const fallbackTaken = debtDateInPeriod
+          ? Math.max(0, Number(debt.totalOwed ?? debt.amountDue ?? debt.amount ?? debt.balance ?? 0))
+          : 0;
+        const fallbackRepaid = debtDateInPeriod
+          ? Math.max(0, Number(debt.amountPaid || 0))
+          : 0;
+        const taken = chargeEntries.length > 0
+          ? chargeEntries.reduce((n, x) => n + Math.max(0, Number(x.amount || 0)), 0)
+          : fallbackTaken;
+        const repaid = paymentEntries.length > 0
+          ? paymentEntries.reduce((n, x) => n + Math.max(0, Number(x.amount || 0)), 0)
+          : (originalLedger.length === 0 ? fallbackRepaid : 0);
+        const hasPeriodActivity = ledger.length > 0 || debtDateInPeriod;
         return hasPeriodActivity ? { debt, taken, repaid, ledger } : null;
       }).filter(Boolean);
 
