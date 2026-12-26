@@ -2665,20 +2665,24 @@
             y: 0,
             width: captureWidth,
             height: captureHeight,
-            windowWidth: Math.max(document.documentElement.clientWidth, captureWidth),
-            windowHeight: Math.max(document.documentElement.clientHeight, captureHeight),
+            // Use the card's own dimensions as the capture viewport. Using the
+            // full browser viewport here can change responsive layout and shift
+            // the rendered PNG vertically when the modal has been scrolled.
+            windowWidth: captureWidth,
+            windowHeight: captureHeight,
             onclone: (clonedDoc) => {
               const clonedCard = clonedDoc.getElementById('wa-visual-card');
               if (clonedCard) {
+                // Anchor the cloned card to a fixed origin so modal scroll
+                // position cannot be included in the PNG's captured coordinates.
                 clonedCard.style.position = 'fixed';
-                clonedCard.style.top = '0px';
-                clonedCard.style.left = '0px';
-                clonedCard.style.right = 'auto';
-                clonedCard.style.bottom = 'auto';
+                clonedCard.style.inset = '0 auto auto 0';
                 clonedCard.style.width = `${captureWidth}px`;
+                clonedCard.style.height = 'auto';
                 clonedCard.style.maxWidth = 'none';
                 clonedCard.style.margin = '0';
-                clonedCard.style.transform = 'none';
+                clonedCard.style.paddingTop = '0';
+                clonedCard.style.transform = 'translate3d(0, 0, 0)';
                 clonedCard.style.animation = 'none';
                 clonedCard.style.transition = 'none';
               }
