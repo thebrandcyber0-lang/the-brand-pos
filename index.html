@@ -1417,6 +1417,216 @@
       doc.close();
     }
 
+    function buildSvgPieChart(slices, options = {}) {
+      const size = options.size || 190;
+      const cx = size / 2;
+      const cy = size / 2;
+      const radius = options.radius || (size * 0.42);
+      const innerRadius = options.innerRadius != null ? options.innerRadius : (radius * 0.54);
+      const centerLabel = options.centerLabel || '';
+      const centerValue = options.centerValue || '';
+      const valid = (slices || []).filter(s => Number(s.value) > 0);
+      const total = valid.reduce((sum, s) => sum + Number(s.value), 0);
+
+      if (!valid.length || total <= 0) {
+        return `
+          <div style="display:flex;align-items:center;gap:16px;padding:12px 0;">
+            <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="flex-shrink:0;">
+              <circle cx="${cx}" cy="${cy}" r="${radius}" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"></circle>
+              ${innerRadius > 0 ? `<circle cx="${cx}" cy="${cy}" r="${innerRadius}" fill="#ffffff"></circle>` : ''}
+              <text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b">No data</text>
+            </svg>
+            <div style="font-size:12px;color:#64748b;">No recorded figures for this chart in the selected period.</div>
+          </div>`;
+      }
+
+      const polar = (r, angleDeg) => {
+        const rad = ((angleDeg - 90) * Math.PI) / 180;
+        return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+      };
+
+      let angle = 0;
+      const paths = valid.map(slice => {
+        const val = Number(slice.value);
+        const pct = (val / total) * 100;
+        const sweep = (val / total) * 360;
+        if (valid.length === 1 || sweep >= 359.99) {
+          return `
+            <circle cx="${cx}" cy="${cy}" r="${radius}" fill="${slice.color}"></circle>
+            ${innerRadius > 0 ? `<circle cx="${cx}" cy="${cy}" r="${innerRadius}" fill="#ffffff"></circle>` : ''}`;
+        }
+        const startAngle = angle;
+        const endAngle = angle + sweep;
+        angle = endAngle;
+        const p1 = polar(radius, startAngle);
+        const p2 = polar(radius, endAngle);
+        const largeArc = sweep > 180 ? 1 : 0;
+        if (innerRadius > 0) {
+          const p3 = polar(innerRadius, endAngle);
+          const p4 = polar(innerRadius, startAngle);
+          return `<path d="M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} L ${p3.x.toFixed(2)} ${p3.y.toFixed(2)} A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${p4.x.toFixed(2)} ${p4.y.toFixed(2)} Z" fill="${slice.color}" stroke="#ffffff" stroke-width="2"></path>`;
+        }
+        return `<path d="M ${cx} ${cy} L ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} Z" fill="${slice.color}" stroke="#ffffff" stroke-width="2"></path>`;
+      }).join('');
+
+      const legendRows = valid.map(slice => {
+        const val = Number(slice.value);
+        const pct = ((val / total) * 100).toFixed(1);
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid #f1f5f9;">
+            <span style="display:flex;align-items:center;gap:7px;font-size:11px;color:#334155;font-weight:600;min-width:0;">
+              <span style="width:10px;height:10px;border-radius:3px;background:${slice.color};display:inline-block;flex-shrink:0;"></span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${slice.label}</span>
+            </span>
+            <span style="font-size:11px;font-weight:700;color:#0f172a;white-space:nowrap;font-family:'JetBrains Mono',monospace;">
+              ${slice.display || `KES ${formatKES(val)}`} <span style="color:#64748b;font-weight:600;">(${pct}%)</span>
+            </span>
+          </div>`;
+      }).join('');
+
+      return `
+        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+          <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="flex-shrink:0;">
+            ${paths}
+            ${innerRadius > 0 && (centerLabel || centerValue) ? `
+              <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#64748b">${centerLabel}</text>
+              <text x="${cx}" y="${cy + 12}" text-anchor="middle" font-size="11.5" font-weight="800" fill="#00275e">${centerValue}</text>
+            ` : ''}
+          </svg>
+          <div style="flex:1;min-width:170px;">${legendRows}</div>
+        </div>`;
+    }
+
+    function computeBusinessReportData(fromDate, toDate) {
+      const filteredSales = state.sales.filter(s =>
+        (!fromDate || s.isoDate >= fromDate) && (!toDate || s.isoDate <= toDate)
+      );
+
+      const isDebtRepaymentSale = s => (s.items || []).some(item =>
+        item.id === 'debt_repay' || /^debt\s+(partial\s+|full\s+)?repayment/i.test(item.name || '')
+      );
+      const repaymentSales = filteredSales.filter(isDebtRepaymentSale);
+      const productSales = filteredSales.filter(s => !isDebtRepaymentSale(s));
+      const salesMade = productSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const cashReceivedFromProducts = productSales
+        .filter(s => s.paymentMethod !== 'Debt')
+        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const debtRepaymentsReceived = repaymentSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      const incomeReceived = cashReceivedFromProducts + debtRepaymentsReceived;
+
+      let costOfGoods = 0;
+      let grossProfit = 0;
+      let costKnownRevenueTotal = 0;
+      const allDebtsOutstanding = (state.debts || []).reduce((sum, d) =>
+        sum + Math.max(0, Number(d.balance ?? d.amountDue ?? d.amount ?? d.totalAmount ?? 0)), 0);
+      const orderCount = productSales.length;
+      const itemCount = productSales.reduce((sum, s) =>
+        sum + (s.items || []).reduce((n, item) => n + Number(item.qty || 0), 0), 0);
+
+      const dailyTotals = {};
+      const paymentTotals = { Cash: 0, 'M-PESA': 0, Debt: 0, 'Loyalty / Mixed': 0 };
+      productSales.forEach(s => {
+        const amt = Number(s.totalAmount || 0);
+        dailyTotals[s.isoDate] = (dailyTotals[s.isoDate] || 0) + amt;
+        const pm = String(s.paymentMethod || 'Cash');
+        if (pm === 'Cash') paymentTotals.Cash += amt;
+        else if (pm === 'M-PESA') paymentTotals['M-PESA'] += amt;
+        else if (pm === 'Debt') paymentTotals.Debt += amt;
+        else paymentTotals['Loyalty / Mixed'] += amt;
+      });
+      const trendDates = Object.keys(dailyTotals).sort();
+      const maxTrendVal = Math.max(1, ...trendDates.map(d => dailyTotals[d]));
+
+      const productMap = {};
+      const categoryMap = {};
+      filteredSales.forEach(s => (s.items || []).forEach(item => {
+        const name = item.name || 'Uncategorised item';
+        if (item.id === 'debt_repay' || /^debt\s+(partial\s+|full\s+)?repayment/i.test(name)) return;
+        const inventoryItem = (state.inventory || []).find(p => String(p.id) === String(item.id)) ||
+          (state.inventory || []).filter(p => String(p.name || '').trim().toLowerCase() === String(name).trim().toLowerCase())[0];
+        const category = item.category || inventoryItem?.category || 'Other';
+        const qty = Number(item.qty || 0);
+        const unitPrice = Number(item.price ?? item.sellPrice ?? 0);
+        const revenue = Number(item.total ?? (qty * unitPrice));
+        const rawUnitCost = item.buyPrice ?? item.purchasePrice ?? item.costPrice ??
+          inventoryItem?.buyPrice ?? inventoryItem?.purchasePrice ?? inventoryItem?.costPrice;
+        const unitCost = Number(rawUnitCost);
+        const hasCost = rawUnitCost !== undefined && rawUnitCost !== null && rawUnitCost !== '' &&
+          Number.isFinite(unitCost) && unitCost >= 0 && Number.isFinite(qty) && qty > 0;
+        const cost = hasCost ? unitCost * qty : 0;
+        const profit = hasCost ? revenue - cost : null;
+        if (hasCost) {
+          costOfGoods += cost;
+          grossProfit += profit;
+          costKnownRevenueTotal += revenue;
+        }
+        if (!productMap[name]) productMap[name] = { name, qty: 0, revenue: 0, cost: 0, profit: 0, costKnownRevenue: 0, hasMissingCost: false };
+        productMap[name].qty += qty;
+        productMap[name].revenue += revenue;
+        if (hasCost) {
+          productMap[name].cost += cost;
+          productMap[name].profit += profit;
+          productMap[name].costKnownRevenue += revenue;
+        } else {
+          productMap[name].hasMissingCost = true;
+        }
+        if (!categoryMap[category]) categoryMap[category] = { name: category, qty: 0, revenue: 0, cost: 0, profit: 0, costKnownRevenue: 0, hasMissingCost: false };
+        categoryMap[category].qty += qty;
+        categoryMap[category].revenue += revenue;
+        if (hasCost) {
+          categoryMap[category].cost += cost;
+          categoryMap[category].profit += profit;
+          categoryMap[category].costKnownRevenue += revenue;
+        } else {
+          categoryMap[category].hasMissingCost = true;
+        }
+      }));
+
+      const grossMargin = costKnownRevenueTotal > 0 ? (grossProfit / costKnownRevenueTotal) * 100 : 0;
+      const productRows = Object.values(productMap).sort((a, b) => b.revenue - a.revenue).slice(0, 15);
+      const categoryRows = Object.values(categoryMap).sort((a, b) => b.revenue - a.revenue);
+
+      const dateToISO = value => {
+        if (!value) return '';
+        if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
+        const m = String(value).match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+        return m ? `${m[3]}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}` : '';
+      };
+
+      const debtRows = (state.debts || []).map(debt => {
+        const ledger = (debt.ledger || []).filter(entry => {
+          const iso = dateToISO(entry.isoDate || entry.date);
+          if (!fromDate && !toDate) return true;
+          return Boolean(iso) && (!fromDate || iso >= fromDate) && (!toDate || iso <= toDate);
+        });
+        const debtDate = dateToISO(debt.isoDate || debt.date);
+        const debtDateInPeriod = Boolean(debtDate) && (!fromDate || debtDate >= fromDate) && (!toDate || debtDate <= toDate);
+        const hasOriginalLedger = Array.isArray(debt.ledger) && debt.ledger.length > 0;
+        const chargeEntries = ledger.filter(x => String(x.type || '').toUpperCase() === 'CHARGE');
+        const paymentEntries = ledger.filter(x => String(x.type || '').toUpperCase() === 'PAYMENT');
+        const taken = chargeEntries.length
+          ? chargeEntries.reduce((n,x) => n + Math.max(0, Number(x.amount || 0)), 0)
+          : (!hasOriginalLedger && debtDateInPeriod ? Math.max(0, Number(debt.totalOwed ?? debt.amountDue ?? debt.amount ?? 0)) : 0);
+        const repaid = paymentEntries.length
+          ? paymentEntries.reduce((n,x) => n + Math.max(0, Number(x.amount || 0)), 0)
+          : (!hasOriginalLedger && debtDateInPeriod ? Math.max(0, Number(debt.amountPaid || 0)) : 0);
+        const hasPeriodActivity = ledger.length > 0 || (!hasOriginalLedger && debtDateInPeriod);
+        return hasPeriodActivity ? { debt, taken, repaid, ledger } : null;
+      }).filter(Boolean);
+
+      const totalDebtTaken = debtRows.reduce((n,x) => n + x.taken, 0);
+      const totalDebtRepaid = debtRows.reduce((n,x) => n + x.repaid, 0);
+      const onDebt = totalDebtTaken;
+
+      return {
+        fromDate, toDate, salesMade, cashReceivedFromProducts, debtRepaymentsReceived,
+        incomeReceived, costOfGoods, grossProfit, grossMargin, costKnownRevenueTotal,
+        onDebt, allDebtsOutstanding, orderCount, itemCount, dailyTotals, trendDates,
+        maxTrendVal, paymentTotals, productRows, categoryRows, debtRows,
+        totalDebtTaken, totalDebtRepaid
+      };
+    }
+
     function downloadElementAsPDF(elementId, fileName = 'Document', orientation = 'portrait') {
       const source = document.getElementById(elementId);
       if (!source) {
@@ -1430,96 +1640,316 @@
         return;
       }
 
-      // Build a purpose-designed business report for PDF. This is separate from
-      // the live dashboard so the on-screen Reports tab remains untouched.
+      // Dedicated Executive Business Report PDF (distinct layout from live screen)
       if (elementId === 'report-printable') {
-        const clone = source.cloneNode(true);
-        const parts = Array.from(clone.children);
-        const businessLine = parts[0]?.querySelector('p')?.textContent?.trim() || 'Business report';
-        const periodLine = parts[0]?.querySelector('.text-right')?.innerText?.replace(/REPORT PERIOD/i, '').trim() || 'All dates';
-        const metrics = parts[2] || document.createElement('div');
-        const trend = parts[3] || document.createElement('div');
-        const analysisTables = parts[4] || document.createElement('div');
-        const debtSection = parts[5] || document.createElement('div');
-        const methodology = parts[6] || document.createElement('p');
-        [metrics, trend, analysisTables, debtSection, methodology].forEach(el => {
-          el.querySelectorAll('.no-print, button[onclick]').forEach(node => {
-            if (node.tagName === 'BUTTON') {
-              const span = document.createElement('span'); span.innerHTML = node.innerHTML; node.replaceWith(span);
-            } else node.remove();
-          });
-        });
-        const generated = new Date().toLocaleString();
+        const data = computeBusinessReportData(state.reportFromDate || '', state.reportToDate || '');
+        const generatedAt = getNowFormatted().full;
+        const periodLabel = `${data.fromDate || 'Beginning'} to ${data.toDate || 'Present'}`;
+        const reportRef = `RPT-${getNowFormatted().isoDate.replace(/-/g, '')}-${String(Math.floor(100 + Math.random() * 900))}`;
+        const fmt = v => `KES ${formatKES(v)}`;
+
+        const catPalette = ['#004aad', '#f37021', '#0ea5e9', '#10b981', '#6366f1', '#f59e0b', '#ec4899', '#64748b'];
+        const paymentPieSvg = buildSvgPieChart([
+          { label: 'Cash Sales', value: data.paymentTotals.Cash, color: '#004aad' },
+          { label: 'M-PESA Sales', value: data.paymentTotals['M-PESA'], color: '#10b981' },
+          { label: 'Credit / Debt', value: data.paymentTotals.Debt, color: '#f37021' },
+          { label: 'Loyalty / Mixed', value: data.paymentTotals['Loyalty / Mixed'], color: '#6366f1' }
+        ], { size: 175, centerLabel: 'TOTAL SALES', centerValue: fmt(data.salesMade).replace('KES ', '') });
+
+        const profitPieSvg = buildSvgPieChart([
+          { label: 'Cost of Goods (Expenses)', value: data.costOfGoods, color: '#f37021' },
+          { label: 'Gross Profit', value: Math.max(0, data.grossProfit), color: '#004aad' }
+        ], { size: 175, centerLabel: 'MARGIN', centerValue: `${data.grossMargin.toFixed(1)}%` });
+
+        const categoryPieSvg = buildSvgPieChart(
+          data.categoryRows.slice(0, 7).map((c, i) => ({
+            label: c.name,
+            value: c.revenue,
+            color: catPalette[i % catPalette.length]
+          })),
+          { size: 175, centerLabel: 'CATEGORIES', centerValue: String(data.categoryRows.length) }
+        );
+
+        const debtPieSvg = buildSvgPieChart([
+          { label: 'Repaid in Period', value: data.totalDebtRepaid, color: '#10b981' },
+          { label: 'New Debt Taken', value: data.totalDebtTaken, color: '#f37021' },
+          { label: 'Current Outstanding', value: data.allDebtsOutstanding, color: '#00275e' }
+        ], { size: 175, centerLabel: 'OUTSTANDING', centerValue: fmt(data.allDebtsOutstanding).replace('KES ', '') });
+
+        const logoHtml = state.customLogoSrc
+          ? `<img src="${state.customLogoSrc}" alt="Logo" style="width:58px;height:58px;object-fit:contain;border-radius:10px;background:#fff;padding:4px;border:2px solid #f37021;" />`
+          : `<div style="width:58px;height:58px;border-radius:10px;background:#fff;border:2px solid #f37021;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;color:#004aad;">TB</div>`;
+
         const page = document.createElement('div');
-        page.className = 'brand-report-pdf';
+        page.className = 'exec-business-report';
         page.innerHTML = `
-          <header class="report-head">
-            <div class="brand-mark">${(businessLine.split(/[·|]/)[0] || 'B').trim().charAt(0).toUpperCase()}</div>
-            <div class="head-copy"><div class="eyebrow">BUSINESS REPORT</div><h1>Business Performance Report</h1><p class="business-name"></p></div>
-            <div class="period-box"><span>REPORTING PERIOD</span><strong class="period-value"></strong><small>Generated: ${generated}</small></div>
-          </header>
-          <div class="report-explainer"></div>
-          <section class="section-block"><div class="section-heading"><span>01</span><h2>Financial overview</h2></div><div class="metric-grid"></div></section>
-          <section class="section-block"><div class="section-heading"><span>02</span><h2>Sales trend</h2></div><div class="trend-panel"></div></section>
-          <section class="section-block"><div class="section-heading"><span>03</span><h2>Profitability analysis</h2></div><div class="profit-grid"></div></section>
-          <section class="section-block debts-block"><div class="section-heading"><span>04</span><h2>Customer debts and repayments</h2></div><div class="debt-content"></div></section>
-          <div class="method-note"></div>
-          <section class="section-block financial-charts-block"><div class="section-heading"><span>05</span><h2>Financial overview charts</h2></div><div class="financial-charts"></div></section>
-          <footer class="report-footer"><span class="footer-business"></span><span>CONFIDENTIAL BUSINESS REPORT</span><span>Generated ${generated}</span></footer>`;
-        page.querySelector('.business-name').textContent = businessLine;
-        page.querySelector('.period-value').textContent = periodLine;
-        page.querySelector('.report-explainer').innerHTML = parts[1]?.innerHTML || '';
-        page.querySelector('.metric-grid').appendChild(metrics);
-        // Turn the actual financial KPI values into a clean, readable bar graph.
-        // It is deliberately placed at the end of the PDF report, not on the live screen.
-        const financialLabels = new Set(['Income received','Cost of goods','Gross profit','Sales made','On debt (this period)','All debts outstanding']);
-        const chartItems = Array.from(metrics.children).map(card => {
-          const ps = card.querySelectorAll('p');
-          const label = ps[0]?.textContent?.trim() || '';
-          const valueText = ps[1]?.textContent?.trim() || '';
-          const value = Number(valueText.replace(/[^0-9.\-]/g, '')) || 0;
-          return { label, value, valueText };
-        }).filter(item => financialLabels.has(item.label));
-        const maxChartValue = Math.max(1, ...chartItems.map(item => item.value));
-        page.querySelector('.financial-charts').innerHTML = chartItems.length ? `
-          <div class="chart-intro">Comparison of the main financial figures for the selected reporting period. Bar lengths are proportional to the largest value shown.</div>
-          <div class="bar-chart">${chartItems.map((item, index) => `
-            <div class="bar-row">
-              <div class="bar-label">${item.label}</div>
-              <div class="bar-track"><div class="bar-fill" style="width:${Math.max(item.value > 0 ? 1.5 : 0, (item.value / maxChartValue) * 100)}%;background:${index % 2 ? '#e87924' : '#1d4f91'}"></div></div>
-              <div class="bar-value">${item.valueText}</div>
-            </div>`).join('')}
-          </div>` : '<p>No financial figures are available for charting in this period.</p>';
-        page.querySelector('.trend-panel').appendChild(trend);
-        page.querySelector('.profit-grid').appendChild(analysisTables);
-        page.querySelector('.debt-content').appendChild(debtSection);
-        page.querySelector('.method-note').innerHTML = methodology.innerHTML || '';
-        const css = document.createElement('style');
-        css.textContent = `
-          *{box-sizing:border-box!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
-          .brand-report-pdf{width:277mm;background:#fff;color:#1f2937;font-family:Arial,Helvetica,sans-serif;font-size:9pt;line-height:1.42;padding:0;}
-          .report-head{display:flex;align-items:center;gap:15px;border-bottom:3px solid #173b69;padding:0 0 15px;margin:0 0 13px;}
-          .brand-mark{width:46px;height:46px;flex:0 0 46px;border-radius:8px;background:#173b69;color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;}
-          .head-copy{flex:1}.eyebrow{font-size:8pt;font-weight:700;letter-spacing:1.7px;color:#e87924;margin-bottom:3px}
-          .head-copy h1{font-size:21pt;line-height:1.15;margin:0;color:#173b69;font-weight:800}.head-copy p{margin:5px 0 0;color:#64748b;font-size:9pt}
-          .period-box{min-width:62mm;text-align:right;border-left:1px solid #d8e0e9;padding-left:14px}.period-box span{display:block;color:#64748b;font-size:7pt;font-weight:700;letter-spacing:1px}.period-box strong{display:block;color:#173b69;font-size:11pt;margin:4px 0}.period-box small{color:#64748b;font-size:7.5pt}
-          .report-explainer{background:#f2f6fb;border-left:4px solid #e87924;padding:9px 12px;margin:0 0 15px;color:#475569;font-size:8pt;border-radius:3px}
-          .section-block{margin:0 0 15px;page-break-inside:avoid;break-inside:avoid}.section-heading{display:flex;align-items:center;gap:8px;border-bottom:1px solid #dce3eb;padding:0 0 6px;margin:0 0 9px}.section-heading span{background:#eaf0f7;color:#173b69;border-radius:3px;padding:3px 6px;font-size:7pt;font-weight:800}.section-heading h2{margin:0;color:#173b69;font-size:12pt;font-weight:800}
-          .metric-grid>div{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:8px!important;background:transparent!important}.metric-grid>div>div{background:#fff!important;border:1px solid #dce3eb!important;border-top:3px solid #e87924!important;border-radius:4px!important;padding:9px 11px!important;min-height:55px!important;box-shadow:none!important}.metric-grid p{margin:0!important}.metric-grid p:first-child{font-size:7.5pt!important;color:#64748b!important;font-weight:600!important}.metric-grid p:nth-child(2){font-size:14pt!important;color:#173b69!important;font-weight:800!important;margin-top:4px!important}
-          .trend-panel>div{background:#fff!important;border:1px solid #dce3eb!important;border-radius:4px!important;padding:10px!important}.trend-panel h3{font-size:9pt!important;color:#334155!important;margin:0 0 7px!important}.trend-panel .h-28{height:90px!important}.trend-panel button{pointer-events:none!important}
-          .profit-grid>div{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important}.profit-grid h3{font-size:9pt!important;color:#173b69!important;margin:0 0 6px!important}.debt-content h3{font-size:10pt!important;color:#173b69!important}
-          table{width:100%!important;border-collapse:collapse!important;font-size:7.4pt!important;background:#fff!important}thead{display:table-header-group!important}th{background:#eaf0f7!important;color:#173b69!important;font-weight:800!important;text-align:left!important}th,td{padding:6px 6px!important;border:1px solid #dce3eb!important;vertical-align:top!important}td{color:#334155!important}tr{page-break-inside:avoid!important;break-inside:avoid!important}td.text-right,th.text-right{text-align:right!important}
-          .metric-grid .grid,.profit-grid .grid{gap:8px!important}.method-note{font-size:7.5pt;color:#64748b;border-top:1px solid #dce3eb;padding-top:8px;margin-top:8px}.report-footer{display:flex;justify-content:space-between;gap:10px;border-top:2px solid #173b69;padding-top:7px;margin-top:13px;color:#64748b;font-size:7pt}.footer-business{font-weight:700;color:#173b69}
-          .financial-charts-block{page-break-inside:avoid;break-inside:avoid;margin-top:18px}.chart-intro{font-size:8pt;color:#64748b;margin:0 0 10px}.bar-chart{display:flex;flex-direction:column;gap:9px;padding:12px 14px;border:1px solid #dce3eb;border-radius:5px;background:#fbfcfe}.bar-row{display:grid;grid-template-columns:42mm 1fr 35mm;align-items:center;gap:10px;min-height:19px}.bar-label{font-size:7.5pt;font-weight:700;color:#334155}.bar-track{height:12px;background:#e9eef5;border-radius:2px;overflow:hidden}.bar-fill{height:100%;border-radius:2px;min-width:0}.bar-value{font-size:7.5pt;text-align:right;font-weight:700;color:#173b69;white-space:nowrap}
-          .overflow-x-auto{overflow:visible!important}.rounded-xl,.rounded-lg{border-radius:4px!important}.bg-white{background:#fff!important}.text-slate-400,.text-slate-500{color:#64748b!important}
+          <style>
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+            .exec-business-report { width: 273mm; background: #fff; color: #0f172a; font-family: 'Inter', Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.4; }
+            .cover-banner { background: linear-gradient(125deg, #001a40 0%, #004aad 68%, #0b5ed7 100%); color: #fff; padding: 22px 26px; border-radius: 10px; border-bottom: 5px solid #f37021; display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-bottom: 16px; }
+            .cover-left { display: flex; align-items: center; gap: 16px; }
+            .cover-eyebrow { font-size: 7.5pt; letter-spacing: 2px; font-weight: 800; color: #fdba74; text-transform: uppercase; margin-bottom: 4px; }
+            .cover-title { font-size: 20pt; font-weight: 900; margin: 0; line-height: 1.15; letter-spacing: -0.3px; }
+            .cover-sub { font-size: 8.5pt; color: #dbeafe; margin: 4px 0 0; }
+            .cover-meta { text-align: right; border-left: 1px solid rgba(255,255,255,0.28); padding-left: 16px; font-size: 8pt; line-height: 1.6; }
+            .cover-meta strong { color: #fed7aa; font-size: 9.5pt; display: block; }
+            .exec-sec { margin-bottom: 16px; }
+            .keep { break-inside: avoid !important; page-break-inside: avoid !important; }
+            .sec-bar { display: flex; align-items: center; gap: 9px; border-bottom: 2px solid #004aad; padding-bottom: 5px; margin-bottom: 10px; break-after: avoid; page-break-after: avoid; }
+            .sec-num { background: #f37021; color: #fff; font-size: 7.5pt; font-weight: 900; padding: 2px 7px; border-radius: 4px; }
+            .sec-bar h2 { margin: 0; font-size: 12pt; font-weight: 800; color: #00275e; text-transform: uppercase; letter-spacing: 0.4px; }
+            .kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin-bottom: 8px; }
+            .kpi-box { border: 1px solid #cbd5e1; border-top: 3px solid #004aad; border-radius: 6px; padding: 9px 12px; background: #f8fafc; }
+            .kpi-box.orange { border-top-color: #f37021; background: #fff7ed; }
+            .kpi-box.green { border-top-color: #10b981; background: #ecfdf5; }
+            .kpi-label { font-size: 7.2pt; font-weight: 700; text-transform: uppercase; color: #475569; letter-spacing: 0.4px; }
+            .kpi-val { font-size: 13pt; font-weight: 900; color: #001a40; margin-top: 3px; font-family: 'JetBrains Mono', monospace; }
+            .kpi-note { font-size: 6.8pt; color: #64748b; margin-top: 2px; }
+            .two-col { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+            table.rpt-tbl { width: 100%; border-collapse: collapse; font-size: 7.8pt; }
+            table.rpt-tbl thead { display: table-header-group; }
+            table.rpt-tbl th { background: #003885; color: #fff; padding: 6px 7px; font-weight: 700; text-align: left; border: 1px solid #00275e; }
+            table.rpt-tbl td { padding: 5.5px 7px; border: 1px solid #e2e8f0; color: #1e293b; vertical-align: top; }
+            table.rpt-tbl tbody tr:nth-child(even) td { background: #f8fafc; }
+            table.rpt-tbl tr { break-inside: avoid !important; page-break-inside: avoid !important; }
+            .num { text-align: right !important; font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
+            .page-break { page-break-before: always; break-before: page; }
+            .chart-card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 14px; background: #ffffff; }
+            .chart-card h3 { margin: 0 0 8px; font-size: 9.5pt; font-weight: 800; color: #003885; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; }
+            .note-box { background: #eff6ff; border-left: 4px solid #004aad; padding: 8px 12px; font-size: 7.5pt; color: #334155; border-radius: 4px; margin-top: 8px; }
+            .trend-wrap { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px; background: #f8fafc; }
+            .trend-bars { display: flex; align-items: flex-end; gap: 6px; height: 95px; border-bottom: 1px solid #94a3b8; padding-top: 8px; }
+            .trend-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+            .trend-bar { width: 100%; max-width: 24px; background: #004aad; border-radius: 3px 3px 0 0; }
+            .trend-lbl { font-size: 6.2pt; color: #475569; margin-top: 3px; white-space: nowrap; }
+            .trend-val { font-size: 6pt; color: #0f172a; font-weight: 700; margin-bottom: 2px; }
+          </style>
+
+          <!-- COVER / EXECUTIVE HEADER -->
+          <div class="cover-banner keep">
+            <div class="cover-left">
+              ${logoHtml}
+              <div>
+                <div class="cover-eyebrow">Official Business Performance Report</div>
+                <h1 class="cover-title">${BUSINESS_INFO.name}</h1>
+                <p class="cover-sub">${BUSINESS_INFO.location} · ${BUSINESS_INFO.address} · Tel: ${BUSINESS_INFO.tel} · ${BUSINESS_INFO.email}</p>
+              </div>
+            </div>
+            <div class="cover-meta">
+              <div>REPORTING PERIOD</div>
+              <strong>${periodLabel}</strong>
+              <div>Ref: ${reportRef}</div>
+              <div>Prepared: ${generatedAt}</div>
+              <div>Prepared by: ${state.username || 'Management'}</div>
+            </div>
+          </div>
+
+          <!-- 01. SALES & INCOME SUMMARY -->
+          <div class="exec-sec keep">
+            <div class="sec-bar"><span class="sec-num">01</span><h2>Sales & Income Summary</h2></div>
+            <div class="kpi-row">
+              <div class="kpi-box"><div class="kpi-label">Total Sales Made</div><div class="kpi-val">${fmt(data.salesMade)}</div><div class="kpi-note">${data.orderCount} orders · ${data.itemCount} items sold</div></div>
+              <div class="kpi-box green"><div class="kpi-label">Total Income Received</div><div class="kpi-val">${fmt(data.incomeReceived)}</div><div class="kpi-note">Cash/M-PESA sales + debt repayments</div></div>
+              <div class="kpi-box"><div class="kpi-label">Cash & M-PESA Direct</div><div class="kpi-val">${fmt(data.cashReceivedFromProducts)}</div><div class="kpi-note">Paid immediately at checkout</div></div>
+              <div class="kpi-box orange"><div class="kpi-label">Credit / On-Debt Sales</div><div class="kpi-val">${fmt(data.onDebt)}</div><div class="kpi-note">Recorded in customer debt ledger</div></div>
+            </div>
+          </div>
+
+          <!-- 02. EXPENSES & PROFITABILITY -->
+          <div class="exec-sec keep">
+            <div class="sec-bar"><span class="sec-num">02</span><h2>Expenses (Cost of Goods) & Profitability</h2></div>
+            <div class="kpi-row">
+              <div class="kpi-box orange"><div class="kpi-label">Cost of Goods (Expenses)</div><div class="kpi-val">${fmt(data.costOfGoods)}</div><div class="kpi-note">Purchase cost of recorded items sold</div></div>
+              <div class="kpi-box green"><div class="kpi-label">Gross Profit</div><div class="kpi-val">${fmt(data.grossProfit)}</div><div class="kpi-note">Revenue minus cost of goods</div></div>
+              <div class="kpi-box"><div class="kpi-label">Gross Profit Margin</div><div class="kpi-val">${data.grossMargin.toFixed(1)}%</div><div class="kpi-note">Based on cost-recorded sales</div></div>
+              <div class="kpi-box"><div class="kpi-label">Debt Repayments In</div><div class="kpi-val">${fmt(data.debtRepaymentsReceived)}</div><div class="kpi-note">Collected from prior credit sales</div></div>
+            </div>
+            <div class="note-box">
+              <strong>Accounting Note:</strong> Income received combines direct checkout payments (${fmt(data.cashReceivedFromProducts)}) and customer debt repayments (${fmt(data.debtRepaymentsReceived)}). Debt repayments are excluded from new product sales and product profitability so revenue is never double-counted.
+            </div>
+          </div>
+
+          <!-- 03. SALES TREND -->
+          <div class="exec-sec keep">
+            <div class="sec-bar"><span class="sec-num">03</span><h2>Daily Sales Trend</h2></div>
+            <div class="trend-wrap">
+              ${data.trendDates.length ? `
+                <div class="trend-bars">
+                  ${data.trendDates.map(d => {
+                    const val = data.dailyTotals[d];
+                    const h = Math.max(4, Math.round((val / data.maxTrendVal) * 100));
+                    return `<div class="trend-col"><span class="trend-val">${Math.round(val).toLocaleString()}</span><div class="trend-bar" style="height:${h}%"></div><span class="trend-lbl">${d.slice(5)}</span></div>`;
+                  }).join('')}
+                </div>` : `<p style="text-align:center;color:#64748b;margin:18px 0;">No product sales recorded in the selected period.</p>`}
+            </div>
+          </div>
+
+          <!-- 04. PROFITABILITY TABLES -->
+          <div class="page-break"></div>
+          <div class="exec-sec">
+            <div class="sec-bar"><span class="sec-num">04</span><h2>Product & Category Profitability Analysis</h2></div>
+            <div class="keep" style="margin-bottom:14px;">
+              <h3 style="margin:0 0 6px;font-size:9.5pt;color:#00275e;">A. Top Products by Revenue</h3>
+              <table class="rpt-tbl">
+                <thead>
+                  <tr>
+                    <th style="width:4%;">#</th>
+                    <th style="width:36%;">Product / Service</th>
+                    <th class="num" style="width:9%;">Qty Sold</th>
+                    <th class="num" style="width:14%;">Revenue (KES)</th>
+                    <th class="num" style="width:13%;">Cost (KES)</th>
+                    <th class="num" style="width:14%;">Profit (KES)</th>
+                    <th class="num" style="width:10%;">Margin</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${data.productRows.map((p, i) => `
+                    <tr>
+                      <td>${i + 1}</td>
+                      <td><strong>${p.name}</strong></td>
+                      <td class="num">${p.qty}</td>
+                      <td class="num">${formatKES(p.revenue)}</td>
+                      <td class="num">${formatKES(p.cost)}</td>
+                      <td class="num">${formatKES(p.profit)}</td>
+                      <td class="num">${p.costKnownRevenue > 0 ? ((p.profit / p.costKnownRevenue) * 100).toFixed(1) + '%' : 'N/A'}</td>
+                    </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:#64748b;padding:12px;">No product sales in this period.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="keep">
+              <h3 style="margin:0 0 6px;font-size:9.5pt;color:#00275e;">B. Profitability by Category</h3>
+              <table class="rpt-tbl">
+                <thead>
+                  <tr>
+                    <th style="width:38%;">Category</th>
+                    <th class="num" style="width:10%;">Qty Sold</th>
+                    <th class="num" style="width:15%;">Revenue (KES)</th>
+                    <th class="num" style="width:14%;">Cost (KES)</th>
+                    <th class="num" style="width:14%;">Profit (KES)</th>
+                    <th class="num" style="width:9%;">Margin</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${data.categoryRows.map(c => `
+                    <tr>
+                      <td><strong>${c.name}</strong></td>
+                      <td class="num">${c.qty}</td>
+                      <td class="num">${formatKES(c.revenue)}</td>
+                      <td class="num">${formatKES(c.cost)}</td>
+                      <td class="num">${formatKES(c.profit)}</td>
+                      <td class="num">${c.costKnownRevenue > 0 ? ((c.profit / c.costKnownRevenue) * 100).toFixed(1) + '%' : 'N/A'}</td>
+                    </tr>`).join('') || `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:12px;">No category sales in this period.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 05. DEBTS & REPAYMENTS -->
+          <div class="exec-sec keep">
+            <div class="sec-bar"><span class="sec-num">05</span><h2>Customer Debts & Repayments</h2></div>
+            <div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px;">
+              <div class="kpi-box orange"><div class="kpi-label">Debt Taken (This Period)</div><div class="kpi-val">${fmt(data.totalDebtTaken)}</div></div>
+              <div class="kpi-box green"><div class="kpi-label">Repayments (This Period)</div><div class="kpi-val">${fmt(data.totalDebtRepaid)}</div></div>
+              <div class="kpi-box"><div class="kpi-label">All Outstanding Balances</div><div class="kpi-val">${fmt(data.allDebtsOutstanding)}</div></div>
+            </div>
+            <table class="rpt-tbl">
+              <thead>
+                <tr>
+                  <th style="width:11%;">Date</th>
+                  <th style="width:19%;">Customer</th>
+                  <th style="width:28%;">Items Taken on Credit</th>
+                  <th class="num" style="width:11%;">Debt Taken</th>
+                  <th class="num" style="width:11%;">Repaid</th>
+                  <th class="num" style="width:11%;">Balance</th>
+                  <th style="width:9%;">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${data.debtRows.map(row => `
+                  <tr>
+                    <td>${row.debt.date || '—'}</td>
+                    <td><strong>${row.debt.customerName || 'Customer'}</strong></td>
+                    <td>${row.debt.itemsSummary || (row.debt.items || []).map(i => `${i.qty || 1}× ${i.name || 'Item'}`).join(', ') || '—'}</td>
+                    <td class="num">${formatKES(row.taken)}</td>
+                    <td class="num">${formatKES(row.repaid)}</td>
+                    <td class="num"><strong>${formatKES(row.debt.balance || 0)}</strong></td>
+                    <td>${row.debt.status || 'Pending'}</td>
+                  </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:#64748b;padding:12px;">No debt activity in this period.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 06. PIE CHART VISUALIZATIONS (AT THE END) -->
+          <div class="page-break"></div>
+          <div class="exec-sec">
+            <div class="sec-bar"><span class="sec-num">06</span><h2>Visual Summary & Pie Chart Analysis</h2></div>
+            <div class="two-col" style="margin-bottom:14px;">
+              <div class="chart-card keep">
+                <h3>Payment Method Distribution</h3>
+                ${paymentPieSvg}
+              </div>
+              <div class="chart-card keep">
+                <h3>Expenses (COGS) vs Gross Profit</h3>
+                ${profitPieSvg}
+              </div>
+            </div>
+            <div class="two-col">
+              <div class="chart-card keep">
+                <h3>Revenue Share by Category</h3>
+                ${categoryPieSvg}
+              </div>
+              <div class="chart-card keep">
+                <h3>Debt & Repayment Overview</h3>
+                ${debtPieSvg}
+              </div>
+            </div>
+            <div class="note-box" style="margin-top:14px;">
+              <strong>End of Report · ${BUSINESS_INFO.name}:</strong> All monetary values are formatted in Kenyan Shillings (KES). Figures are compiled from live POS sales, inventory purchase costs, and the customer debt ledger for the period <strong>${periodLabel}</strong>.
+            </div>
+          </div>
         `;
-        page.querySelector('.footer-business').textContent = businessLine;
+
         const wrapper = document.createElement('div');
-        wrapper.style.cssText = 'position:fixed;left:-10000px;top:0;width:277mm;background:#fff;';
-        wrapper.append(css,page);
+        wrapper.style.cssText = 'position:fixed;left:-12000px;top:0;width:273mm;background:#fff;';
+        wrapper.appendChild(page);
         document.body.appendChild(wrapper);
-        const reportOpt = { margin:[9,9,11,9], filename:`${fileName}.pdf`, image:{type:'jpeg',quality:0.99}, html2canvas:{scale:2,useCORS:true,logging:false,backgroundColor:'#ffffff',scrollY:0}, pagebreak:{mode:['css','legacy'],avoid:['tr','thead','.section-block','.report-head','.report-footer']}, jsPDF:{unit:'mm',format:'a4',orientation:'landscape'} };
-        html2pdf().set(reportOpt).from(page).save().then(()=>{wrapper.remove();showToast(`Downloaded redesigned ${fileName}.pdf!`);}).catch(()=>{wrapper.remove();showToast('Could not generate the redesigned PDF. Please try again.','error');});
+
+        const reportOpt = {
+          margin: [10, 12, 14, 12],
+          filename: `${fileName}.pdf`,
+          image: { type: 'jpeg', quality: 0.98 },
+          html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff', scrollY: 0 },
+          pagebreak: { mode: ['css', 'legacy'], avoid: ['.keep', 'tr', 'thead', '.chart-card', '.cover-banner'] },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+        };
+
+        showToast(`Preparing professional PDF report...`);
+        html2pdf().set(reportOpt).from(page).toPdf().get('pdf').then(pdf => {
+          const totalPages = pdf.internal.getNumberOfPages();
+          const pageW = pdf.internal.pageSize.getWidth();
+          const pageH = pdf.internal.pageSize.getHeight();
+          for (let i = 1; i <= totalPages; i++) {
+            pdf.setPage(i);
+            pdf.setDrawColor(203, 213, 225);
+            pdf.setLineWidth(0.3);
+            pdf.line(12, pageH - 10, pageW - 12, pageH - 10);
+            pdf.setFont('helvetica', 'normal');
+            pdf.setFontSize(7.5);
+            pdf.setTextColor(71, 85, 105);
+            pdf.text(`${BUSINESS_INFO.name}  |  Confidential Business Report  |  ${periodLabel}`, 12, pageH - 6);
+            pdf.text(`Generated: ${generatedAt}`, pageW / 2, pageH - 6, { align: 'center' });
+            pdf.setFont('helvetica', 'bold');
+            pdf.setTextColor(0, 56, 133);
+            pdf.text(`Page ${i} of ${totalPages}`, pageW - 12, pageH - 6, { align: 'right' });
+          }
+        }).save().then(() => {
+          wrapper.remove();
+          showToast(`Downloaded ${fileName}.pdf!`);
+        }).catch(() => {
+          wrapper.remove();
+          showToast('Could not generate the PDF report. Please try again.', 'error');
+        });
         return;
       }
 
@@ -5149,260 +5579,204 @@
     }
 
     function renderReportsView() {
-      const fromDate = state.reportFromDate || '';
-      const toDate = state.reportToDate || '';
-      const filteredSales = state.sales.filter(s =>
-        (!fromDate || s.isoDate >= fromDate) && (!toDate || s.isoDate <= toDate)
-      );
+      const data = computeBusinessReportData(state.reportFromDate || '', state.reportToDate || '');
+      const {
+        fromDate, toDate, salesMade, incomeReceived, costOfGoods, grossProfit, grossMargin,
+        onDebt, allDebtsOutstanding, orderCount, itemCount, dailyTotals, trendDates,
+        maxTrendVal, paymentTotals, productRows, categoryRows, debtRows,
+        totalDebtTaken, totalDebtRepaid
+      } = data;
 
-      const isDebtRepaymentSale = s => (s.items || []).some(item =>
-        item.id === 'debt_repay' || /^debt\\s+(partial\\s+|full\\s+)?repayment/i.test(item.name || '')
-      );
-      const repaymentSales = filteredSales.filter(isDebtRepaymentSale);
-      const productSales = filteredSales.filter(s => !isDebtRepaymentSale(s));
-      const salesMade = productSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
-      const incomeReceived = productSales
-        .filter(s => s.paymentMethod !== 'Debt')
-        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0)
-        + repaymentSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
-      let onDebt = 0; // Recalculated below from the customer debt ledger, including mixed-payment credit balances.
-      let costOfGoods = 0;
-      let grossProfit = 0;
-      let costKnownRevenueTotal = 0;
-      const allDebtsOutstanding = (state.debts || []).reduce((sum, d) =>
-        sum + Math.max(0, Number(d.balance ?? d.amountDue ?? d.amount ?? d.totalAmount ?? 0)), 0);
-      const orderCount = productSales.length;
-      const itemCount = productSales.reduce((sum, s) =>
-        sum + (s.items || []).reduce((n, item) => n + Number(item.qty || 0), 0), 0);
-
-      const dailyTotals = {};
-      productSales.forEach(s => {
-        dailyTotals[s.isoDate] = (dailyTotals[s.isoDate] || 0) + Number(s.totalAmount || 0);
-      });
-      const trendDates = Object.keys(dailyTotals).sort();
-      const maxTrendVal = Math.max(1, ...trendDates.map(d => dailyTotals[d]));
-
-      const productMap = {};
-      const categoryMap = {};
-      filteredSales.forEach(s => (s.items || []).forEach(item => {
-        const name = item.name || 'Uncategorised item';
-        // Debt repayments are financial transactions, not products sold.
-        if (item.id === 'debt_repay' || /^debt\s+(partial\s+|full\s+)?repayment/i.test(name)) return;
-        const inventoryItem = (state.inventory || []).find(p => String(p.id) === String(item.id)) ||
-          (state.inventory || []).filter(p => String(p.name || '').trim().toLowerCase() === String(name).trim().toLowerCase())[0];
-        const category = item.category || inventoryItem?.category || 'Other';
-        const qty = Number(item.qty || 0);
-        const unitPrice = Number(item.price ?? item.sellPrice ?? 0);
-        const revenue = Number(item.total ?? (qty * unitPrice));
-        // Use the cost snapshot saved with the sale. Older records fall back to
-        // the matching inventory item's buyPrice; absent costs remain N/A.
-        const rawUnitCost = item.buyPrice ?? item.purchasePrice ?? item.costPrice ??
-          inventoryItem?.buyPrice ?? inventoryItem?.purchasePrice ?? inventoryItem?.costPrice;
-        const unitCost = Number(rawUnitCost);
-        const hasCost = rawUnitCost !== undefined && rawUnitCost !== null && rawUnitCost !== '' &&
-          Number.isFinite(unitCost) && unitCost >= 0 && Number.isFinite(qty) && qty > 0;
-        const profit = hasCost ? revenue - (unitCost * qty) : null;
-        if (hasCost) {
-          costOfGoods += unitCost * qty;
-          grossProfit += profit;
-          costKnownRevenueTotal += revenue;
-        }
-        if (!productMap[name]) productMap[name] = { name, qty: 0, revenue: 0, profit: 0, costKnownRevenue: 0, hasMissingCost: false };
-        productMap[name].qty += qty;
-        productMap[name].revenue += revenue;
-        if (hasCost) {
-          productMap[name].profit += profit;
-          productMap[name].costKnownRevenue += revenue;
-        } else {
-          productMap[name].hasMissingCost = true;
-        }
-        if (!categoryMap[category]) categoryMap[category] = { name: category, qty: 0, revenue: 0, profit: 0, costKnownRevenue: 0, hasMissingCost: false };
-        categoryMap[category].qty += qty;
-        categoryMap[category].revenue += revenue;
-        if (hasCost) {
-          categoryMap[category].profit += profit;
-          categoryMap[category].costKnownRevenue += revenue;
-        } else {
-          categoryMap[category].hasMissingCost = true;
-        }
-      }));
-      const grossMargin = costKnownRevenueTotal > 0 ? (grossProfit / costKnownRevenueTotal) * 100 : 0;
-      const productRows = Object.values(productMap).sort((a, b) => b.revenue - a.revenue).slice(0, 12);
-      const categoryRows = Object.values(categoryMap).sort((a, b) => b.revenue - a.revenue);
-      const dateToISO = value => {
-        if (!value) return '';
-        if (/^\\d{4}-\\d{2}-\\d{2}/.test(value)) return value.slice(0, 10);
-        const m = String(value).match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
-        return m ? `${m[3]}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}` : '';
-      };
-      const debtRows = (state.debts || []).map(debt => {
-        const ledger = (debt.ledger || []).filter(entry => {
-          const iso = dateToISO(entry.isoDate || entry.date);
-          if (!fromDate && !toDate) return true;
-          return Boolean(iso) && (!fromDate || iso >= fromDate) && (!toDate || iso <= toDate);
-        });
-        const debtDate = dateToISO(debt.isoDate || debt.date);
-        const debtDateInPeriod = Boolean(debtDate) && (!fromDate || debtDate >= fromDate) && (!toDate || debtDate <= toDate);
-        const hasOriginalLedger = Array.isArray(debt.ledger) && debt.ledger.length > 0;
-        const chargeEntries = ledger.filter(x => String(x.type || '').toUpperCase() === 'CHARGE');
-        const paymentEntries = ledger.filter(x => String(x.type || '').toUpperCase() === 'PAYMENT');
-        // Older debtor records may not have a ledger. Use their original totals only
-        // when the debt record date falls inside the selected period.
-        const taken = chargeEntries.length
-          ? chargeEntries.reduce((n,x) => n + Math.max(0, Number(x.amount || 0)), 0)
-          : (!hasOriginalLedger && debtDateInPeriod ? Math.max(0, Number(debt.totalOwed ?? debt.amountDue ?? debt.amount ?? 0)) : 0);
-        const repaid = paymentEntries.length
-          ? paymentEntries.reduce((n,x) => n + Math.max(0, Number(x.amount || 0)), 0)
-          : (!hasOriginalLedger && debtDateInPeriod ? Math.max(0, Number(debt.amountPaid || 0)) : 0);
-        const hasPeriodActivity = ledger.length > 0 || (!hasOriginalLedger && debtDateInPeriod);
-        return hasPeriodActivity ? { debt, taken, repaid, ledger } : null;
-      }).filter(Boolean);
-      const totalDebtTaken = debtRows.reduce((n,x) => n + x.taken, 0);
-      const totalDebtRepaid = debtRows.reduce((n,x) => n + x.repaid, 0);
-      onDebt = totalDebtTaken;
       const fmt = value => `KES ${formatKES(value)}`;
-      const metric = (label, value, accent = 'brandOrange') => `
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 relative overflow-hidden">
-          <div class="absolute right-0 top-0 bottom-0 w-1 bg-${accent}-500"></div>
-          <p class="text-[12px] text-slate-400 font-medium">${label}</p>
-          <p class="text-lg font-extrabold text-brandBlue-900 mt-1">${value}</p>
+      const metric = (label, value, sub, borderColor = 'border-brandOrange-500') => `
+        <div class="bg-white rounded-2xl border border-slate-200 border-t-4 ${borderColor} shadow-xs p-4">
+          <p class="text-[11px] uppercase tracking-wider text-slate-500 font-bold">${label}</p>
+          <p class="text-lg sm:text-xl font-extrabold text-brandBlue-900 font-mono mt-1">${value}</p>
+          ${sub ? `<p class="text-[11px] text-slate-400 mt-0.5">${sub}</p>` : ''}
         </div>`;
+
+      const catPalette = ['#004aad', '#f37021', '#0ea5e9', '#10b981', '#6366f1', '#f59e0b', '#ec4899', '#64748b'];
+      const paymentPie = buildSvgPieChart([
+        { label: 'Cash Sales', value: paymentTotals.Cash, color: '#004aad' },
+        { label: 'M-PESA Sales', value: paymentTotals['M-PESA'], color: '#10b981' },
+        { label: 'Credit / Debt', value: paymentTotals.Debt, color: '#f37021' },
+        { label: 'Loyalty / Mixed', value: paymentTotals['Loyalty / Mixed'], color: '#6366f1' }
+      ], { size: 170, centerLabel: 'SALES', centerValue: formatKES(salesMade) });
+
+      const profitPie = buildSvgPieChart([
+        { label: 'Cost of Goods', value: costOfGoods, color: '#f37021' },
+        { label: 'Gross Profit', value: Math.max(0, grossProfit), color: '#004aad' }
+      ], { size: 170, centerLabel: 'MARGIN', centerValue: `${grossMargin.toFixed(1)}%` });
+
+      const categoryPie = buildSvgPieChart(
+        categoryRows.slice(0, 7).map((c, i) => ({
+          label: c.name,
+          value: c.revenue,
+          color: catPalette[i % catPalette.length]
+        })),
+        { size: 170, centerLabel: 'CATEGORIES', centerValue: String(categoryRows.length) }
+      );
 
       return `
         <div class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-4 no-print">
             <div>
-              <h2 class="text-2xl font-extrabold text-slate-900">Reports</h2>
-              <p class="text-sm text-slate-500">Sales, income, costs and profitability for the selected period</p>
+              <h2 class="text-2xl font-extrabold text-slate-900">Reports & Analytics</h2>
+              <p class="text-xs text-slate-500">Visual overview of sales, expenses, profit, categories, and customer debts</p>
             </div>
             <div class="flex flex-wrap items-end gap-2">
-              <label class="text-[12px] font-semibold text-slate-500">From
+              <label class="text-[11px] font-bold text-slate-500">From
                 <input type="date" value="${fromDate}" onchange="state.reportFromDate=this.value; state.reportFilterDate=''; persistViewState();"
-                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm" />
+                  class="block mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono" />
               </label>
-              <label class="text-[12px] font-semibold text-slate-500">To
+              <label class="text-[11px] font-bold text-slate-500">To
                 <input type="date" value="${toDate}" onchange="state.reportToDate=this.value; state.reportFilterDate=''; persistViewState();"
-                  class="block mt-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm" />
+                  class="block mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono" />
               </label>
               <button onclick="render();"
-                class="px-4 py-2 rounded-lg bg-slate-800 text-white text-sm font-bold">Run report</button>
+                class="px-4 py-2 rounded-xl bg-brandBlue-700 hover:bg-brandBlue-800 text-white text-xs font-extrabold cursor-pointer">Run Report</button>
               <button onclick="downloadElementAsPDF('report-printable','Business_Report_${fromDate || 'All'}_to_${toDate || 'All'}','landscape')"
-                class="px-4 py-2 rounded-lg bg-brandOrange-500 text-white text-sm font-extrabold">Download PDF</button>
+                class="px-4 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold shadow-sm cursor-pointer">Generate PDF Report</button>
             </div>
           </div>
 
-          <div id="report-printable" class="bg-slate-50 p-4 sm:p-5 rounded-2xl space-y-4">
-            <div class="flex items-center justify-between gap-4">
-              <div>
-                <h3 class="text-xl font-extrabold text-brandBlue-900">Business Performance Report</h3>
-                <p class="text-sm text-slate-500">${BUSINESS_INFO.name} · ${BUSINESS_INFO.location}</p>
+          <div id="report-printable" class="bg-slate-50 p-4 sm:p-5 rounded-2xl space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-200">
+              <div class="flex items-center gap-3">
+                ${BrandLogoSVG("w-12 h-12 shrink-0")}
+                <div>
+                  <h3 class="text-lg font-extrabold text-brandBlue-900">Business Performance Dashboard</h3>
+                  <p class="text-xs text-slate-500">${BUSINESS_INFO.name} · ${BUSINESS_INFO.location}</p>
+                </div>
               </div>
-              <div class="text-right text-sm text-slate-500">
-                <p class="font-bold text-brandBlue-900">REPORT PERIOD</p>
-                <p>${fromDate || 'Beginning'} to ${toDate || 'Present'}</p>
+              <div class="text-right text-xs text-slate-500">
+                <p class="font-extrabold uppercase tracking-wider text-brandOrange-600">Reporting Period</p>
+                <p class="font-mono font-bold text-slate-700">${fromDate || 'Beginning'} to ${toDate || 'Present'}</p>
               </div>
-            </div>
-            <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-[12px] text-slate-500">
-              Income received includes cash/card/mobile payments and debt repayments. Credit sales are shown separately as on-debt sales; repayments are not counted as new product sales.
             </div>
 
-            <div class="grid grid-cols-4 gap-3">
-              ${metric('Income received', fmt(incomeReceived), 'brandOrange')}
-              ${metric('Cost of goods', fmt(costOfGoods), 'brandOrange')}
-              ${metric('Gross profit', fmt(grossProfit), 'brandOrange')}
-              ${metric('Gross margin', `${grossMargin.toFixed(1)}%`, 'brandOrange')}
-              ${metric('Sales made', fmt(salesMade), 'brandBlue')}
-              ${metric('On debt (this period)', fmt(onDebt), 'brandBlue')}
-              ${metric('All debts outstanding', fmt(allDebtsOutstanding), 'brandBlue')}
-              ${metric('Orders / items', `${orderCount} / ${itemCount}`, 'brandOrange')}
+            <div class="rounded-xl border border-blue-100 bg-blue-50/80 px-4 py-2.5 text-xs text-slate-600">
+              <strong>Note:</strong> Income received includes Cash/M-PESA checkout sales plus customer debt repayments. Credit sales are tracked separately as On-Debt sales; repayments are not double-counted as new product sales.
             </div>
 
-            <div class="pdf-keep-together bg-white border border-slate-200 rounded-xl p-3">
-              <h3 class="text-sm font-bold text-slate-700 mb-2">Sales trend</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              ${metric('Income Received', fmt(incomeReceived), 'Cash/M-PESA + debt repayments', 'border-emerald-500')}
+              ${metric('Sales Made', fmt(salesMade), `${orderCount} orders · ${itemCount} items`, 'border-brandBlue-600')}
+              ${metric('Cost of Goods (Expenses)', fmt(costOfGoods), 'Recorded purchase costs', 'border-brandOrange-500')}
+              ${metric('Gross Profit', fmt(grossProfit), `Margin: ${grossMargin.toFixed(1)}%`, 'border-emerald-600')}
+              ${metric('Credit / On-Debt Sales', fmt(onDebt), 'New debt in this period', 'border-brandOrange-400')}
+              ${metric('Debt Repayments', fmt(totalDebtRepaid), 'Collected in this period', 'border-brandBlue-500')}
+              ${metric('All Debts Outstanding', fmt(allDebtsOutstanding), 'Current unpaid balances', 'border-red-500')}
+              ${metric('Orders / Items Sold', `${orderCount} / ${itemCount}`, 'Completed product sales', 'border-slate-700')}
+            </div>
+
+            <!-- PIE CHARTS SECTION -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                <h3 class="text-sm font-extrabold text-brandBlue-900 mb-3 pb-2 border-b border-slate-100">Payment Method Mix</h3>
+                ${paymentPie}
+              </div>
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                <h3 class="text-sm font-extrabold text-brandBlue-900 mb-3 pb-2 border-b border-slate-100">Expenses vs Gross Profit</h3>
+                ${profitPie}
+              </div>
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                <h3 class="text-sm font-extrabold text-brandBlue-900 mb-3 pb-2 border-b border-slate-100">Revenue by Category</h3>
+                ${categoryPie}
+              </div>
+            </div>
+
+            <!-- SALES TREND -->
+            <div class="pdf-keep-together bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <h3 class="text-sm font-extrabold text-brandBlue-900 mb-3">Daily Sales Trend</h3>
               ${trendDates.length ? `
-                <div class="h-28 flex items-end gap-2 border-b border-slate-200 px-2">
+                <div class="h-32 flex items-end gap-2 border-b border-slate-200 px-2">
                   ${trendDates.map(d => {
                     const val = dailyTotals[d];
-                    const height = Math.max(5, Math.round((val / maxTrendVal) * 100));
+                    const height = Math.max(6, Math.round((val / maxTrendVal) * 100));
                     return `<button type="button" title="Open report for ${d}" onclick="openReportForDate('${d}')"
-                      class="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 cursor-pointer hover:bg-orange-50 rounded-t focus:outline-none focus:ring-2 focus:ring-brandOrange-400">
-                      <span class="text-[12px] text-slate-500">${Math.round(val)}</span>
-                      <div class="w-full max-w-8 rounded-t bg-brandOrange-400 hover:bg-brandOrange-600" style="height:${height}%"></div>
-                      <span class="text-[12px] text-slate-500">${d.slice(5)}</span>
+                      class="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 cursor-pointer hover:bg-orange-50 rounded-t">
+                      <span class="text-[10px] font-mono text-slate-500">${Math.round(val).toLocaleString()}</span>
+                      <div class="w-full max-w-8 rounded-t bg-brandOrange-400 hover:bg-brandOrange-600 transition" style="height:${height}%"></div>
+                      <span class="text-[10px] font-mono text-slate-500">${d.slice(5)}</span>
                     </button>`;
                   }).join('')}
-                </div>` : `<p class="text-sm text-slate-400 py-6 text-center">No sales recorded for this period.</p>`}
+                </div>` : `<p class="text-xs text-slate-400 py-8 text-center">No sales recorded for this period.</p>`}
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
-              <div>
-                <h3 class="text-sm font-bold text-slate-800 mb-2">Product profitability</h3>
-                <div class="pdf-keep-together bg-white border border-slate-200 rounded-lg overflow-hidden">
-                  <table class="w-full text-[12px] text-left">
-                    <thead class="bg-blue-50 text-brandBlue-900"><tr>
-                      <th class="p-2">Product</th><th class="p-2 text-right">Sold</th>
-                      <th class="p-2 text-right">Revenue</th><th class="p-2 text-right">Profit*</th><th class="p-2 text-right">Margin</th>
+            <!-- PROFITABILITY TABLES -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                <div class="px-4 py-3 border-b border-slate-100 bg-slate-50">
+                  <h3 class="text-sm font-extrabold text-brandBlue-900">Product Profitability</h3>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-blue-50 text-brandBlue-900 uppercase text-[10px]"><tr>
+                      <th class="p-2.5">Product</th><th class="p-2.5 text-right">Sold</th>
+                      <th class="p-2.5 text-right">Revenue (KES)</th><th class="p-2.5 text-right">Profit*</th><th class="p-2.5 text-right">Margin</th>
                     </tr></thead>
-                    <tbody>${productRows.map(p => `<tr class="border-t border-slate-100">
-                      <td class="p-2 font-semibold">${p.name}</td><td class="p-2 text-right">${p.qty}</td>
-                      <td class="p-2 text-right">${formatKES(p.revenue)}</td><td class="p-2 text-right">${formatKES(p.profit)}</td>
-                      <td class="p-2 text-right">${p.costKnownRevenue > 0 ? ((p.profit/p.costKnownRevenue)*100).toFixed(1) + '%' : 'N/A'}</td>
-                    </tr>`).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">No product sales in this period.</td></tr>`}</tbody>
+                    <tbody class="divide-y divide-slate-100">${productRows.map(p => `<tr>
+                      <td class="p-2.5 font-semibold text-slate-800">${p.name}</td><td class="p-2.5 text-right font-mono">${p.qty}</td>
+                      <td class="p-2.5 text-right font-mono">${formatKES(p.revenue)}</td><td class="p-2.5 text-right font-mono">${formatKES(p.profit)}</td>
+                      <td class="p-2.5 text-right font-mono">${p.costKnownRevenue > 0 ? ((p.profit/p.costKnownRevenue)*100).toFixed(1) + '%' : 'N/A'}</td>
+                    </tr>`).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-400">No product sales in this period.</td></tr>`}</tbody>
                   </table>
                 </div>
               </div>
-              <div>
-                <h3 class="text-sm font-bold text-slate-800 mb-2">Category profitability</h3>
-                <div class="pdf-keep-together bg-white border border-slate-200 rounded-lg overflow-hidden">
-                  <table class="w-full text-[12px] text-left">
-                    <thead class="bg-blue-50 text-brandBlue-900"><tr>
-                      <th class="p-2">Category</th><th class="p-2 text-right">Sold</th>
-                      <th class="p-2 text-right">Revenue</th><th class="p-2 text-right">Profit*</th><th class="p-2 text-right">Margin</th>
+              <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                <div class="px-4 py-3 border-b border-slate-100 bg-slate-50">
+                  <h3 class="text-sm font-extrabold text-brandBlue-900">Category Profitability</h3>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-blue-50 text-brandBlue-900 uppercase text-[10px]"><tr>
+                      <th class="p-2.5">Category</th><th class="p-2.5 text-right">Sold</th>
+                      <th class="p-2.5 text-right">Revenue (KES)</th><th class="p-2.5 text-right">Profit*</th><th class="p-2.5 text-right">Margin</th>
                     </tr></thead>
-                    <tbody>${categoryRows.map(p => `<tr class="border-t border-slate-100">
-                      <td class="p-2 font-semibold">${p.name}</td><td class="p-2 text-right">${p.qty}</td>
-                      <td class="p-2 text-right">${formatKES(p.revenue)}</td><td class="p-2 text-right">${formatKES(p.profit)}</td>
-                      <td class="p-2 text-right">${p.costKnownRevenue > 0 ? ((p.profit/p.costKnownRevenue)*100).toFixed(1) + '%' : 'N/A'}</td>
-                    </tr>`).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">No category sales in this period.</td></tr>`}</tbody>
+                    <tbody class="divide-y divide-slate-100">${categoryRows.map(c => `<tr>
+                      <td class="p-2.5 font-semibold text-slate-800">${c.name}</td><td class="p-2.5 text-right font-mono">${c.qty}</td>
+                      <td class="p-2.5 text-right font-mono">${formatKES(c.revenue)}</td><td class="p-2.5 text-right font-mono">${formatKES(c.profit)}</td>
+                      <td class="p-2.5 text-right font-mono">${c.costKnownRevenue > 0 ? ((c.profit/c.costKnownRevenue)*100).toFixed(1) + '%' : 'N/A'}</td>
+                    </tr>`).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-400">No category sales in this period.</td></tr>`}</tbody>
                   </table>
                 </div>
               </div>
             </div>
-            <section class="pdf-keep-together bg-white border border-slate-200 rounded-xl p-3 space-y-3">
-              <div class="flex flex-wrap items-end justify-between gap-2">
+
+            <!-- DEBTS & REPAYMENTS -->
+            <section class="pdf-keep-together bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 class="text-sm font-extrabold text-brandBlue-900">Debts taken and repayments</h3>
-                  <p class="text-[12px] text-slate-500">Debt is shown as a customer balance, not as a product. Product profitability above only includes goods sold.</p>
+                  <h3 class="text-sm font-extrabold text-brandBlue-900">Customer Debts & Repayments</h3>
+                  <p class="text-[11px] text-slate-500">Tracked separately from product sales</p>
                 </div>
-                <div class="text-right text-[12px]">
-                  <span class="mr-3">Debt taken: <b>${fmt(totalDebtTaken)}</b></span>
-                  <span>Repayments: <b>${fmt(totalDebtRepaid)}</b></span>
+                <div class="text-xs font-mono">
+                  <span class="mr-3">Debt taken: <strong class="text-brandOrange-600">${fmt(totalDebtTaken)}</strong></span>
+                  <span>Repaid: <strong class="text-emerald-700">${fmt(totalDebtRepaid)}</strong></span>
                 </div>
               </div>
               <div class="overflow-x-auto">
-                <table class="w-full text-[12px] text-left">
-                  <thead class="bg-blue-50 text-brandBlue-900"><tr>
-                    <th class="p-2">Date</th><th class="p-2">Customer</th><th class="p-2">Items taken on debt</th>
-                    <th class="p-2 text-right">Debt taken</th><th class="p-2 text-right">Repaid in period</th>
-                    <th class="p-2 text-right">Current balance</th><th class="p-2">Status</th>
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-blue-50 text-brandBlue-900 uppercase text-[10px]"><tr>
+                    <th class="p-2.5">Date</th><th class="p-2.5">Customer</th><th class="p-2.5">Items taken on debt</th>
+                    <th class="p-2.5 text-right">Debt taken (KES)</th><th class="p-2.5 text-right">Repaid (KES)</th>
+                    <th class="p-2.5 text-right">Balance (KES)</th><th class="p-2.5">Status</th>
                   </tr></thead>
-                  <tbody>${debtRows.map(row => `<tr class="border-t border-slate-100">
-                    <td class="p-2">${row.debt.date || '—'}</td>
-                    <td class="p-2 font-semibold">${row.debt.customerName || 'Customer'}</td>
-                    <td class="p-2">${row.debt.itemsSummary || (row.debt.items || []).map(i => `${i.qty || 1} × ${i.name || 'Item'}`).join(', ') || '—'}</td>
-                    <td class="p-2 text-right">${formatKES(row.taken)}</td>
-                    <td class="p-2 text-right">${formatKES(row.repaid)}</td>
-                    <td class="p-2 text-right font-bold">${formatKES(row.debt.balance || 0)}</td>
-                    <td class="p-2">${row.debt.status || 'Pending'}</td>
-                  </tr>`).join('') || `<tr><td colspan="7" class="p-4 text-center text-slate-400">No debt activity in this period.</td></tr>`}</tbody>
+                  <tbody class="divide-y divide-slate-100">${debtRows.map(row => `<tr>
+                    <td class="p-2.5 font-mono text-slate-500">${row.debt.date || '—'}</td>
+                    <td class="p-2.5 font-semibold text-slate-800">${row.debt.customerName || 'Customer'}</td>
+                    <td class="p-2.5 text-slate-600">${row.debt.itemsSummary || (row.debt.items || []).map(i => `${i.qty || 1} × ${i.name || 'Item'}`).join(', ') || '—'}</td>
+                    <td class="p-2.5 text-right font-mono">${formatKES(row.taken)}</td>
+                    <td class="p-2.5 text-right font-mono text-emerald-700">${formatKES(row.repaid)}</td>
+                    <td class="p-2.5 text-right font-mono font-extrabold text-brandBlue-900">${formatKES(row.debt.balance || 0)}</td>
+                    <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">${row.debt.status || 'Pending'}</span></td>
+                  </tr>`).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-400">No debt activity in this period.</td></tr>`}</tbody>
                 </table>
               </div>
-              <p class="text-[12px] text-slate-400">Debt taken and repayments are calculated from each customer's debt ledger within the selected date range. Current balance is the latest outstanding balance.</p>
             </section>
-            <p class="text-[12px] text-slate-400">*Product and category profit margins use recorded purchase costs only. N/A means purchase cost is missing; update the product's purchase price to calculate its margin. Overall gross profit uses the recorded sale profit.</p>
-            <div class="pt-2 border-t border-slate-200 flex justify-between text-[12px] text-slate-500">
-              <span>${BUSINESS_INFO.name}</span><span>Generated ${new Date().toLocaleString()}</span><span>Page 1</span>
-            </div>
+
+            <p class="text-[11px] text-slate-400">*Product and category profit margins use recorded purchase costs only. N/A indicates missing purchase cost.</p>
           </div>
         </div>
       `;
