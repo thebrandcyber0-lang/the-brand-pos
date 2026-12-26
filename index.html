@@ -1430,71 +1430,74 @@
         return;
       }
 
-      // Reports use a dedicated PDF presentation, separate from the interactive
-      // dashboard. The live Reports tab is never modified.
+      // Build a purpose-designed business report for PDF. This is separate from
+      // the live dashboard so the on-screen Reports tab remains untouched.
       if (elementId === 'report-printable') {
-        const reportClone = source.cloneNode(true);
-        reportClone.removeAttribute('id');
-        reportClone.querySelectorAll('.no-print, button[onclick]').forEach(el => {
-          if (el.closest('.no-print')) el.remove();
-          else {
-            const replacement = document.createElement('div');
-            replacement.className = el.className;
-            replacement.innerHTML = el.innerHTML;
-            replacement.title = '';
-            el.replaceWith(replacement);
-          }
+        const clone = source.cloneNode(true);
+        const parts = Array.from(clone.children);
+        const businessLine = parts[0]?.querySelector('p')?.textContent?.trim() || 'Business report';
+        const periodLine = parts[0]?.querySelector('.text-right')?.innerText?.replace(/REPORT PERIOD/i, '').trim() || 'All dates';
+        const metrics = parts[2] || document.createElement('div');
+        const trend = parts[3] || document.createElement('div');
+        const analysisTables = parts[4] || document.createElement('div');
+        const debtSection = parts[5] || document.createElement('div');
+        const methodology = parts[6] || document.createElement('p');
+        [metrics, trend, analysisTables, debtSection, methodology].forEach(el => {
+          el.querySelectorAll('.no-print, button[onclick]').forEach(node => {
+            if (node.tagName === 'BUTTON') {
+              const span = document.createElement('span'); span.innerHTML = node.innerHTML; node.replaceWith(span);
+            } else node.remove();
+          });
         });
-        const generatedAt = new Date().toLocaleString();
-        const style = document.createElement('style');
-        style.textContent = `
-          * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          .report-pdf-page { width:100%; background:#fff; color:#172033; font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:1.45; }
-          .report-pdf-page > div:first-child { display:flex!important; justify-content:space-between!important; align-items:flex-start!important; padding:0 0 14px!important; border-bottom:3px solid #173b69; margin-bottom:12px!important; }
-          .report-pdf-page h3 { color:#173b69!important; }
-          .report-pdf-page > div:first-child h3 { font-size:22px!important; letter-spacing:.2px; margin:0 0 4px!important; }
-          .report-pdf-page > div:first-child p { color:#586579!important; font-size:10px!important; }
-          .report-pdf-page > div:nth-child(2) { background:#f1f5f9!important; border:1px solid #d9e2ec!important; color:#42516a!important; padding:9px 12px!important; border-radius:5px!important; margin-bottom:14px!important; }
-          .report-pdf-page .grid.grid-cols-4 { display:grid!important; grid-template-columns:repeat(4,minmax(0,1fr))!important; gap:8px!important; margin-bottom:14px!important; }
-          .report-pdf-page .grid.grid-cols-4 > div { border:1px solid #d8e0e9!important; border-radius:6px!important; padding:10px!important; box-shadow:none!important; min-height:62px; }
-          .report-pdf-page .grid.grid-cols-4 p:first-child { color:#64748b!important; font-size:9px!important; }
-          .report-pdf-page .grid.grid-cols-4 p:nth-child(2) { font-size:15px!important; color:#173b69!important; font-weight:700!important; }
-          .report-pdf-page h3 { font-size:13px!important; margin:0 0 7px!important; }
-          .report-pdf-page .bg-white { background:#fff!important; }
-          .report-pdf-page .border, .report-pdf-page .border-slate-200 { border-color:#d9e1ea!important; }
-          .report-pdf-page .rounded-xl, .report-pdf-page .rounded-lg { border-radius:5px!important; }
-          .report-pdf-page .p-3 { padding:10px!important; }
-          .report-pdf-page .grid.grid-cols-2 { display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr))!important; gap:12px!important; }
-          .report-pdf-page table { width:100%!important; border-collapse:collapse!important; font-size:8.5px!important; }
-          .report-pdf-page thead { display:table-header-group; }
-          .report-pdf-page th { background:#eaf0f7!important; color:#173b69!important; font-weight:700!important; text-align:left; }
-          .report-pdf-page th, .report-pdf-page td { padding:6px 5px!important; border-bottom:1px solid #e2e8f0!important; vertical-align:top!important; }
-          .report-pdf-page td.text-right, .report-pdf-page th.text-right { text-align:right!important; }
-          .report-pdf-page tr { break-inside:avoid; page-break-inside:avoid; }
-          .report-pdf-page .pdf-keep-together { break-inside:avoid; page-break-inside:avoid; margin-bottom:12px!important; }
-          .report-pdf-page .h-28 { height:105px!important; }
-          .report-pdf-page .pt-2.border-t { margin-top:16px!important; padding-top:8px!important; border-top:1px solid #cbd5e1!important; color:#64748b!important; font-size:8px!important; }
-          .report-pdf-page button { cursor:default!important; }
+        const generated = new Date().toLocaleString();
+        const page = document.createElement('div');
+        page.className = 'brand-report-pdf';
+        page.innerHTML = `
+          <header class="report-head">
+            <div class="brand-mark">${(businessLine.split(/[·|]/)[0] || 'B').trim().charAt(0).toUpperCase()}</div>
+            <div class="head-copy"><div class="eyebrow">BUSINESS REPORT</div><h1>Business Performance Report</h1><p class="business-name"></p></div>
+            <div class="period-box"><span>REPORTING PERIOD</span><strong class="period-value"></strong><small>Generated: ${generated}</small></div>
+          </header>
+          <div class="report-explainer"></div>
+          <section class="section-block"><div class="section-heading"><span>01</span><h2>Financial overview</h2></div><div class="metric-grid"></div></section>
+          <section class="section-block"><div class="section-heading"><span>02</span><h2>Sales trend</h2></div><div class="trend-panel"></div></section>
+          <section class="section-block"><div class="section-heading"><span>03</span><h2>Profitability analysis</h2></div><div class="profit-grid"></div></section>
+          <section class="section-block debts-block"><div class="section-heading"><span>04</span><h2>Customer debts and repayments</h2></div><div class="debt-content"></div></section>
+          <div class="method-note"></div>
+          <footer class="report-footer"><span class="footer-business"></span><span>CONFIDENTIAL BUSINESS REPORT</span><span>Generated ${generated}</span></footer>`;
+        page.querySelector('.business-name').textContent = businessLine;
+        page.querySelector('.period-value').textContent = periodLine;
+        page.querySelector('.report-explainer').innerHTML = parts[1]?.innerHTML || '';
+        page.querySelector('.metric-grid').appendChild(metrics);
+        page.querySelector('.trend-panel').appendChild(trend);
+        page.querySelector('.profit-grid').appendChild(analysisTables);
+        page.querySelector('.debt-content').appendChild(debtSection);
+        page.querySelector('.method-note').innerHTML = methodology.innerHTML || '';
+        const css = document.createElement('style');
+        css.textContent = `
+          *{box-sizing:border-box!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+          .brand-report-pdf{width:277mm;background:#fff;color:#1f2937;font-family:Arial,Helvetica,sans-serif;font-size:9pt;line-height:1.42;padding:0;}
+          .report-head{display:flex;align-items:center;gap:15px;border-bottom:3px solid #173b69;padding:0 0 15px;margin:0 0 13px;}
+          .brand-mark{width:46px;height:46px;flex:0 0 46px;border-radius:8px;background:#173b69;color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;}
+          .head-copy{flex:1}.eyebrow{font-size:8pt;font-weight:700;letter-spacing:1.7px;color:#e87924;margin-bottom:3px}
+          .head-copy h1{font-size:21pt;line-height:1.15;margin:0;color:#173b69;font-weight:800}.head-copy p{margin:5px 0 0;color:#64748b;font-size:9pt}
+          .period-box{min-width:62mm;text-align:right;border-left:1px solid #d8e0e9;padding-left:14px}.period-box span{display:block;color:#64748b;font-size:7pt;font-weight:700;letter-spacing:1px}.period-box strong{display:block;color:#173b69;font-size:11pt;margin:4px 0}.period-box small{color:#64748b;font-size:7.5pt}
+          .report-explainer{background:#f2f6fb;border-left:4px solid #e87924;padding:9px 12px;margin:0 0 15px;color:#475569;font-size:8pt;border-radius:3px}
+          .section-block{margin:0 0 15px;page-break-inside:avoid;break-inside:avoid}.section-heading{display:flex;align-items:center;gap:8px;border-bottom:1px solid #dce3eb;padding:0 0 6px;margin:0 0 9px}.section-heading span{background:#eaf0f7;color:#173b69;border-radius:3px;padding:3px 6px;font-size:7pt;font-weight:800}.section-heading h2{margin:0;color:#173b69;font-size:12pt;font-weight:800}
+          .metric-grid>div{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:8px!important;background:transparent!important}.metric-grid>div>div{background:#fff!important;border:1px solid #dce3eb!important;border-top:3px solid #e87924!important;border-radius:4px!important;padding:9px 11px!important;min-height:55px!important;box-shadow:none!important}.metric-grid p{margin:0!important}.metric-grid p:first-child{font-size:7.5pt!important;color:#64748b!important;font-weight:600!important}.metric-grid p:nth-child(2){font-size:14pt!important;color:#173b69!important;font-weight:800!important;margin-top:4px!important}
+          .trend-panel>div{background:#fff!important;border:1px solid #dce3eb!important;border-radius:4px!important;padding:10px!important}.trend-panel h3{font-size:9pt!important;color:#334155!important;margin:0 0 7px!important}.trend-panel .h-28{height:90px!important}.trend-panel button{pointer-events:none!important}
+          .profit-grid>div{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important}.profit-grid h3{font-size:9pt!important;color:#173b69!important;margin:0 0 6px!important}.debt-content h3{font-size:10pt!important;color:#173b69!important}
+          table{width:100%!important;border-collapse:collapse!important;font-size:7.4pt!important;background:#fff!important}thead{display:table-header-group!important}th{background:#eaf0f7!important;color:#173b69!important;font-weight:800!important;text-align:left!important}th,td{padding:6px 6px!important;border:1px solid #dce3eb!important;vertical-align:top!important}td{color:#334155!important}tr{page-break-inside:avoid!important;break-inside:avoid!important}td.text-right,th.text-right{text-align:right!important}
+          .metric-grid .grid,.profit-grid .grid{gap:8px!important}.method-note{font-size:7.5pt;color:#64748b;border-top:1px solid #dce3eb;padding-top:8px;margin-top:8px}.report-footer{display:flex;justify-content:space-between;gap:10px;border-top:2px solid #173b69;padding-top:7px;margin-top:13px;color:#64748b;font-size:7pt}.footer-business{font-weight:700;color:#173b69}
+          .overflow-x-auto{overflow:visible!important}.rounded-xl,.rounded-lg{border-radius:4px!important}.bg-white{background:#fff!important}.text-slate-400,.text-slate-500{color:#64748b!important}
         `;
-        reportClone.classList.add('report-pdf-page');
-        reportClone.style.cssText = 'background:#fff!important;padding:0!important;border-radius:0!important;max-width:none!important;width:100%!important;overflow:visible!important;';
+        page.querySelector('.footer-business').textContent = businessLine;
         const wrapper = document.createElement('div');
-        wrapper.appendChild(style);
-        wrapper.appendChild(reportClone);
-        const reportOpt = {
-          margin: [10, 10, 12, 10],
-          filename: `${fileName}.pdf`,
-          image: { type: 'jpeg', quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff', scrollY: 0 },
-          pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', 'thead', '.pdf-keep-together'] },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
-        };
-        html2pdf().set(reportOpt).from(wrapper).save().then(() => {
-          showToast(`Downloaded professionally formatted ${fileName}.pdf!`);
-        }).catch(() => {
-          showToast('Could not generate the formatted PDF. Opening Print dialog.', 'error');
-          printElement(elementId, fileName, 'a4', 'landscape');
-        });
+        wrapper.style.cssText = 'position:fixed;left:-10000px;top:0;width:277mm;background:#fff;';
+        wrapper.append(css,page);
+        document.body.appendChild(wrapper);
+        const reportOpt = { margin:[9,9,11,9], filename:`${fileName}.pdf`, image:{type:'jpeg',quality:0.99}, html2canvas:{scale:2,useCORS:true,logging:false,backgroundColor:'#ffffff',scrollY:0}, pagebreak:{mode:['css','legacy'],avoid:['tr','thead','.section-block','.report-head','.report-footer']}, jsPDF:{unit:'mm',format:'a4',orientation:'landscape'} };
+        html2pdf().set(reportOpt).from(page).save().then(()=>{wrapper.remove();showToast(`Downloaded redesigned ${fileName}.pdf!`);}).catch(()=>{wrapper.remove();showToast('Could not generate the redesigned PDF. Please try again.','error');});
         return;
       }
 
