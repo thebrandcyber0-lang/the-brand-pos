@@ -2356,18 +2356,9 @@
     }
 
     function filterManualDebtType(type) {
-      const select = document.getElementById('new-debt-item-select');
-      if (!select) return;
-      Array.from(select.options).forEach(option => {
-        if (!option.value) { option.hidden = false; return; }
-        const group = option.parentElement;
-        const isService = group && String(group.label || '').toLowerCase().includes('service');
-        option.hidden = type === 'Service' ? !isService : type === 'Item' ? isService : false;
-      });
-      Array.from(select.querySelectorAll('optgroup')).forEach(group => {
-        group.hidden = type === 'Service' ? !String(group.label || '').toLowerCase().includes('service') : type === 'Item' ? String(group.label || '').toLowerCase().includes('service') : false;
-      });
-      select.selectedIndex = 0;
+      // Apply the selected type together with any text the user has already entered.
+      const search = document.getElementById('new-debt-item-search')?.value || '';
+      filterNewDebtInventory(search);
     }
 
     function filterNewDebtInventory(searchText) {
@@ -4744,6 +4735,7 @@
                   <select id="new-debt-item-type" onchange="filterManualDebtType(this.value)" class="w-full mb-2 px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
                     <option value="All">All types</option><option value="Item">Items / Products</option><option value="Service">Services</option>
                   </select>
+                  <input id="new-debt-item-search" type="search" oninput="filterNewDebtInventory(this.value)" placeholder="Type a name or starting letter to find an item/service..." aria-label="Search inventory items and services" class="w-full mb-2 px-3.5 py-2 rounded-xl border border-slate-300 text-sm" autocomplete="off" />
                   <select id="new-debt-item-select" onchange="populateManualDebtItemPrice()" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
                     <option value="">Choose an item or service...</option>
                     ${state.inventory.some(item => item.trackStock) ? `<optgroup label="Products">${state.inventory.filter(item => item.trackStock).slice().sort((a,b) => String(a.name).localeCompare(String(b.name))).map(item => `<option value="${String(item.id).replace(/\"/g, '&quot;')}">${item.name}${Number(item.stock) <= 0 ? ' (Out of stock)' : ` (${item.stock} in stock)`}</option>`).join('')}</optgroup>` : ''}
