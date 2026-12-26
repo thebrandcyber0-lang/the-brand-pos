@@ -1430,6 +1430,74 @@
         return;
       }
 
+      // Reports use a dedicated PDF presentation, separate from the interactive
+      // dashboard. The live Reports tab is never modified.
+      if (elementId === 'report-printable') {
+        const reportClone = source.cloneNode(true);
+        reportClone.removeAttribute('id');
+        reportClone.querySelectorAll('.no-print, button[onclick]').forEach(el => {
+          if (el.closest('.no-print')) el.remove();
+          else {
+            const replacement = document.createElement('div');
+            replacement.className = el.className;
+            replacement.innerHTML = el.innerHTML;
+            replacement.title = '';
+            el.replaceWith(replacement);
+          }
+        });
+        const generatedAt = new Date().toLocaleString();
+        const style = document.createElement('style');
+        style.textContent = `
+          * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .report-pdf-page { width:100%; background:#fff; color:#172033; font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:1.45; }
+          .report-pdf-page > div:first-child { display:flex!important; justify-content:space-between!important; align-items:flex-start!important; padding:0 0 14px!important; border-bottom:3px solid #173b69; margin-bottom:12px!important; }
+          .report-pdf-page h3 { color:#173b69!important; }
+          .report-pdf-page > div:first-child h3 { font-size:22px!important; letter-spacing:.2px; margin:0 0 4px!important; }
+          .report-pdf-page > div:first-child p { color:#586579!important; font-size:10px!important; }
+          .report-pdf-page > div:nth-child(2) { background:#f1f5f9!important; border:1px solid #d9e2ec!important; color:#42516a!important; padding:9px 12px!important; border-radius:5px!important; margin-bottom:14px!important; }
+          .report-pdf-page .grid.grid-cols-4 { display:grid!important; grid-template-columns:repeat(4,minmax(0,1fr))!important; gap:8px!important; margin-bottom:14px!important; }
+          .report-pdf-page .grid.grid-cols-4 > div { border:1px solid #d8e0e9!important; border-radius:6px!important; padding:10px!important; box-shadow:none!important; min-height:62px; }
+          .report-pdf-page .grid.grid-cols-4 p:first-child { color:#64748b!important; font-size:9px!important; }
+          .report-pdf-page .grid.grid-cols-4 p:nth-child(2) { font-size:15px!important; color:#173b69!important; font-weight:700!important; }
+          .report-pdf-page h3 { font-size:13px!important; margin:0 0 7px!important; }
+          .report-pdf-page .bg-white { background:#fff!important; }
+          .report-pdf-page .border, .report-pdf-page .border-slate-200 { border-color:#d9e1ea!important; }
+          .report-pdf-page .rounded-xl, .report-pdf-page .rounded-lg { border-radius:5px!important; }
+          .report-pdf-page .p-3 { padding:10px!important; }
+          .report-pdf-page .grid.grid-cols-2 { display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr))!important; gap:12px!important; }
+          .report-pdf-page table { width:100%!important; border-collapse:collapse!important; font-size:8.5px!important; }
+          .report-pdf-page thead { display:table-header-group; }
+          .report-pdf-page th { background:#eaf0f7!important; color:#173b69!important; font-weight:700!important; text-align:left; }
+          .report-pdf-page th, .report-pdf-page td { padding:6px 5px!important; border-bottom:1px solid #e2e8f0!important; vertical-align:top!important; }
+          .report-pdf-page td.text-right, .report-pdf-page th.text-right { text-align:right!important; }
+          .report-pdf-page tr { break-inside:avoid; page-break-inside:avoid; }
+          .report-pdf-page .pdf-keep-together { break-inside:avoid; page-break-inside:avoid; margin-bottom:12px!important; }
+          .report-pdf-page .h-28 { height:105px!important; }
+          .report-pdf-page .pt-2.border-t { margin-top:16px!important; padding-top:8px!important; border-top:1px solid #cbd5e1!important; color:#64748b!important; font-size:8px!important; }
+          .report-pdf-page button { cursor:default!important; }
+        `;
+        reportClone.classList.add('report-pdf-page');
+        reportClone.style.cssText = 'background:#fff!important;padding:0!important;border-radius:0!important;max-width:none!important;width:100%!important;overflow:visible!important;';
+        const wrapper = document.createElement('div');
+        wrapper.appendChild(style);
+        wrapper.appendChild(reportClone);
+        const reportOpt = {
+          margin: [10, 10, 12, 10],
+          filename: `${fileName}.pdf`,
+          image: { type: 'jpeg', quality: 0.98 },
+          html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff', scrollY: 0 },
+          pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', 'thead', '.pdf-keep-together'] },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+        };
+        html2pdf().set(reportOpt).from(wrapper).save().then(() => {
+          showToast(`Downloaded professionally formatted ${fileName}.pdf!`);
+        }).catch(() => {
+          showToast('Could not generate the formatted PDF. Opening Print dialog.', 'error');
+          printElement(elementId, fileName, 'a4', 'landscape');
+        });
+        return;
+      }
+
       showToast(`Generating ${fileName}.pdf...`);
       const opt = {
         margin: 8,
