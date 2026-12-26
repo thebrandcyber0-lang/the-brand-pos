@@ -2984,26 +2984,59 @@
     }
 
     function createManualDebt(e) {
-      e.preventDefault();
-      const name = (document.getElementById('new-debt-name')?.value || state.newDebtCustomerName || '').trim();
-      const phone = normalizeKenyanPhone((document.getElementById('new-debt-phone')?.value || state.newDebtCustomerPhone || '').trim());
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+
+      const name = String(document.getElementById('new-debt-name')?.value || state.newDebtCustomerName || '').trim();
+      const rawPhone = String(document.getElementById('new-debt-phone')?.value || state.newDebtCustomerPhone || '').trim();
+      const phone = normalizeKenyanPhone(rawPhone) || rawPhone.replace(/[^\d+]/g, '');
       const dueDate = '';
-      // The visible debt summary is the user's confirmation of added lines.
-      // Recover its entries if another render/session update has cleared the in-memory array.
-      let lineItems = Array.isArray(state.newDebtItems) ? state.newDebtItems.map(it => ({...it})) : [];
-      if (!lineItems.length) {
-        const summary = document.getElementById('new-debt-selected-items');
-        lineItems = Array.from(summary?.querySelectorAll('[data-debt-item]') || []).map(row => {
-          try { return JSON.parse(decodeURIComponent(row.getAttribute('data-debt-item') || '')); }
-          catch (_) { return null; }
-        }).filter(it => it && String(it.name || '').trim() && Number(it.qty) > 0 && Number(it.price) > 0);
-        if (lineItems.length) state.newDebtItems = lineItems.map(it => ({...it}));
-      }
-      if (!name || !phone || !lineItems.length) {
-        showToast('Enter customer details, then add at least one priced item/service.', 'error');
+
+      // Prefer the in-memory entries, but also read the visible summary. This
+      // ensures custom items remain valid even if a UI refresh reset the array.
+      let lineItems = Array.isArray(state.newDebtItems) ? state.newDebtItems.slice() : [];
+      const summary = document.getElementById('new-debt-selected-items');
+      const visibleItems = Array.from(summary?.querySelectorAll('[data-debt-item]') || []).map(row => {
+        try { return JSON.parse(decodeURIComponent(row.getAttribute('data-debt-item') || '')); }
+        catch (_) { return null; }
+      }).filter(it => it && String(it.name || '').trim());
+
+      if (visibleItems.length) lineItems = visibleItems;
+
+      lineItems = lineItems.map(it => {
+        const qty = Math.max(1, parseInt(it.qty, 10) || 1);
+        const price = Number(it.price);
+        return {
+          name: String(it.name || '').trim(),
+          qty,
+          price,
+          total: qty * price
+        };
+      }).filter(it => it.name && Number.isFinite(it.price) && it.price > 0);
+
+      state.newDebtCustomerName = name;
+      state.newDebtCustomerPhone = rawPhone;
+      state.newDebtItems = lineItems;
+
+      if (!name) {
+        showToast('Please enter the customer name.', 'error');
+        document.getElementById('new-debt-name')?.focus();
         return;
       }
-      const totalAmount = lineItems.reduce((sum, it) => sum + Number(it.total || 0), 0);
+      if (!phone) {
+        showToast('Please enter the customer phone number.', 'error');
+        document.getElementById('new-debt-phone')?.focus();
+        return;
+      }
+      if (!lineItems.length) {
+        showToast('Please add at least one item or service. For a custom item, enter its name, quantity and unit price, then click Add Custom Item / Service.', 'error');
+        return;
+      }
+
+      const totalAmount = lineItems.reduce((sum, it) => sum + it.total, 0);
+      if (!(totalAmount > 0)) {
+        showToast('The item total must be greater than KES 0.', 'error');
+        return;
+      }
       const itemsSummary = lineItems.map(it => `${it.qty}x ${it.name} @ KES ${formatKES(it.price)} (= KES ${formatKES(it.total)})`).join('; ');
       const now = getNowFormatted();
       const refCode = 'M' + Date.now().toString().slice(-8);
