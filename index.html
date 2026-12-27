@@ -1985,6 +1985,67 @@
       }
 
       showToast(`Generating ${fileName}.pdf...`);
+      if (elementId === 'a4-document-preview') {
+        const generatedAt = getNowFormatted().full;
+        const clone = source.cloneNode(true);
+        // Hide the in-page preview footer because jsPDF stamps a crisp footer on every page
+        const inlineFooter = clone.querySelector('.doc-preview-footer');
+        if (inlineFooter) inlineFooter.style.display = 'none';
+        clone.style.minHeight = '265mm';
+        clone.style.boxShadow = 'none';
+        clone.style.border = 'none';
+        clone.style.borderRadius = '0';
+        clone.style.width = '194mm';
+        clone.style.padding = '2mm';
+
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = 'position:fixed;left:-12000px;top:0;width:194mm;background:#fff;';
+        wrapper.appendChild(clone);
+        document.body.appendChild(wrapper);
+
+        const docOpt = {
+          margin: [8, 8, 14, 8],
+          filename: `${fileName}.pdf`,
+          image: { type: 'jpeg', quality: 0.98 },
+          html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
+          pagebreak: {
+            mode: ['css', 'legacy'],
+            avoid: ['tr', 'thead', '.doc-client-terms-panel', '.doc-signatures-grid', '.pdf-keep-together']
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        };
+
+        html2pdf().set(docOpt).from(clone).toPdf().get('pdf').then(pdf => {
+          const totalPages = pdf.internal.getNumberOfPages();
+          const pageW = pdf.internal.pageSize.getWidth();
+          const pageH = pdf.internal.pageSize.getHeight();
+          for (let i = 1; i <= totalPages; i++) {
+            pdf.setPage(i);
+            pdf.setDrawColor(0, 74, 173);
+            pdf.setLineWidth(0.5);
+            pdf.line(8, pageH - 11, pageW - 8, pageH - 11);
+            pdf.setFont('helvetica', 'bold');
+            pdf.setFontSize(8);
+            pdf.setTextColor(0, 56, 133);
+            pdf.text(`${BUSINESS_INFO.name}`, 8, pageH - 6.5);
+            pdf.setFont('helvetica', 'normal');
+            pdf.setTextColor(71, 85, 105);
+            pdf.text(`${generatedAt}`, pageW / 2, pageH - 6.5, { align: 'center' });
+            pdf.setFont('helvetica', 'bold');
+            pdf.setTextColor(0, 56, 133);
+            pdf.text(`Page ${i} of ${totalPages}`, pageW - 8, pageH - 6.5, { align: 'right' });
+          }
+        }).save().then(() => {
+          wrapper.remove();
+          showToast(`Downloaded ${fileName}.pdf!`);
+        }).catch(() => {
+          wrapper.remove();
+          showToast('Could not generate PDF automatically. Opening Print dialog.', 'error');
+          printElement(elementId, fileName, 'a4', orientation);
+        });
+        return;
+      }
+
       const opt = {
         margin: 8,
         filename: `${fileName}.pdf`,
@@ -3202,31 +3263,49 @@
           return;
         }
 
-        let sandbox = null;
         try {
-          // Clone the card into a fixed off-screen container so modal scroll/layout never shifts the capture
-          sandbox = document.createElement('div');
-          sandbox.style.cssText = 'position:fixed;left:-10000px;top:0;width:480px;background:#ffffff;z-index:-1;pointer-events:none;';
-          const clone = cardEl.cloneNode(true);
-          clone.classList.remove('hidden');
-          clone.style.cssText = 'width:480px;max-width:480px;margin:0;transform:none;overflow:hidden;box-sizing:border-box;';
-          sandbox.appendChild(clone);
-          document.body.appendChild(sandbox);
-
-          const canvas = await html2canvas(clone, {
+          // Capture the statement from a fixed viewport origin. The live card is
+          // inside a scrollable modal; capturing it at its on-screen coordinates
+          // can make html2canvas include a changing vertical offset after render.
+          const captureWidth = Math.ceil(cardEl.getBoundingClientRect().width || cardEl.offsetWidth);
+          const captureHeight = Math.ceil(cardEl.scrollHeight);
+          const canvas = await html2canvas(cardEl, {
             scale: 2,
             useCORS: true,
             backgroundColor: '#ffffff',
             scrollX: 0,
             scrollY: 0,
-            windowWidth: 480,
-            windowHeight: clone.scrollHeight
+            x: 0,
+            y: 0,
+            width: captureWidth,
+            height: captureHeight,
+            // Use the card's own dimensions as the capture viewport. Using the
+            // full browser viewport here can change responsive layout and shift
+            // the rendered PNG vertically when the modal has been scrolled.
+            windowWidth: captureWidth,
+            windowHeight: captureHeight,
+            onclone: (clonedDoc) => {
+              const clonedCard = clonedDoc.getElementById('wa-visual-card');
+              if (clonedCard) {
+                // Anchor the cloned card to a fixed origin so modal scroll
+                // position cannot be included in the PNG's captured coordinates.
+                clonedCard.style.position = 'fixed';
+                clonedCard.style.inset = '0 auto auto 0';
+                clonedCard.style.width = `${captureWidth}px`;
+                clonedCard.style.height = 'auto';
+                clonedCard.style.maxWidth = 'none';
+                clonedCard.style.margin = '0';
+                clonedCard.style.paddingTop = '0';
+                clonedCard.style.transform = 'translate3d(0, 0, 0)';
+                clonedCard.style.animation = 'none';
+                clonedCard.style.transition = 'none';
+              }
+            }
           });
           state.waImagePreviewUrl = canvas.toDataURL('image/png');
         } catch (_) {
           showToast('Could not render statement image.', 'error');
         } finally {
-          if (sandbox && sandbox.parentNode) sandbox.parentNode.removeChild(sandbox);
           state.waImageGenerating = false;
           render();
         }
@@ -4596,8 +4675,8 @@
       const isPartial = debt.balance > 0 && debt.amountPaid > 0;
 
       return `
-        <div class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 no-print overflow-hidden">
-          <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-4 sm:p-6 border border-slate-200 space-y-4 max-h-[90dvh] overflow-y-auto overflow-x-hidden overscroll-contain box-border">
+        <div class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-start justify-center p-4 no-print overflow-hidden">
+          <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full mt-0 p-6 border border-slate-200 space-y-4 max-h-[calc(100vh-2rem)] overflow-y-auto self-start">
             <div class="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
                 <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">WhatsApp Image Generator</span>
@@ -4606,12 +4685,12 @@
               <button onclick="state.waImageModal = null; state.waImagePreviewUrl = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
 
-            <div id="wa-visual-card" class="${state.waImagePreviewUrl ? 'hidden' : ''} w-full max-w-full box-border overflow-hidden rounded-xl bg-white text-slate-900 border border-slate-200 shadow-sm">
+            <div id="wa-visual-card" class="${state.waImagePreviewUrl ? 'hidden' : ''} overflow-hidden rounded-xl bg-white text-slate-900 border border-slate-200 shadow-sm">
               <div class="relative overflow-hidden bg-gradient-to-r from-[#003885] via-[#004aad] to-[#0b5ed7] px-4 py-4 sm:px-5 sm:py-5 text-white border-b-4 border-[#f37021]">
                 <div class="flex items-center gap-3">
                   ${state.customLogoSrc ? `<img src="${state.customLogoSrc}" alt="The Brand Cyber logo" class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white object-contain p-1 shrink-0">` : `<div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white flex items-center justify-center text-[#004aad] font-black text-xs text-center leading-tight shrink-0">THE<br>BRAND<br>CYBER</div>`}
                   <div class="min-w-0 flex-1">
-                    <h4 class="text-[12px] sm:text-[14px] font-extrabold leading-tight tracking-tight break-words">${BUSINESS_INFO.name}</h4>
+                    <h4 class="text-[12px] sm:text-[14px] font-extrabold leading-tight tracking-tight whitespace-nowrap">${BUSINESS_INFO.name}</h4>
                     <p class="text-[9px] sm:text-[11px] text-blue-100 mt-1">${BUSINESS_INFO.location}</p>
                     <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1.5 text-[8px] sm:text-[10px] text-white/95">
                       <span>Tel: ${BUSINESS_INFO.tel}</span>
@@ -4629,7 +4708,7 @@
                   <div>
                     <h5 class="text-base sm:text-xl font-extrabold text-[#003885]">${isAck ? 'Payment received' : `Hello ${debt.customerName},`}</h5>
                     ${!isAck && debt.phone ? `<p class="text-[9px] sm:text-[10px] text-slate-500 mt-1">Customer tel: ${debt.phone}</p>` : ''}
-                    <p class="text-[9px] sm:text-[10px] text-slate-500 mt-1 break-words">${isAck ? 'Thank you. Here is your payment update.' : 'This is a friendly reminder of your outstanding balance.'}</p>
+                    <p class="text-[9px] sm:text-[10px] text-slate-500 mt-1 whitespace-nowrap">${isAck ? 'Thank you. Here is your payment update.' : 'This is a friendly reminder of your outstanding balance.'}</p>
                   </div>
                   <span class="shrink-0 rounded-full px-2 py-1 text-[9px] sm:text-[10px] font-extrabold uppercase ${
                     isAck
@@ -5976,116 +6055,131 @@
             </div>
 
             <div class="xl:col-span-7">
-              <div id="a4-document-preview" class="bg-white rounded-2xl border border-slate-200 shadow-md p-6 sm:p-10 space-y-6">
-                <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b-2 border-brandBlue-600">
-                  <div class="flex items-start gap-3.5">
-                    ${BrandLogoSVG("w-16 h-16 shrink-0")}
+              <div id="a4-document-preview" class="bg-white rounded-2xl border border-slate-200 shadow-md p-6 sm:p-9 flex flex-col justify-between" style="min-height: 274mm; box-sizing: border-box;">
+                <!-- TOP CONTENT -->
+                <div class="space-y-5">
+                  <!-- Header Banner -->
+                  <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b-4 border-brandOrange-500" style="break-inside: avoid; page-break-inside: avoid;">
+                    <div class="flex items-start gap-3.5">
+                      ${BrandLogoSVG("w-16 h-16 shrink-0")}
+                      <div>
+                        <h3 class="text-lg sm:text-xl font-extrabold text-brandBlue-700 uppercase tracking-tight leading-tight">${BUSINESS_INFO.name}</h3>
+                        <p class="text-xs font-semibold text-slate-700 mt-0.5">${BUSINESS_INFO.location}</p>
+                        <p class="text-xs text-slate-500">${BUSINESS_INFO.address}</p>
+                        <p class="text-xs text-slate-600 font-medium mt-0.5">Tel: ${BUSINESS_INFO.tel} · Email: ${BUSINESS_INFO.email}</p>
+                      </div>
+                    </div>
+                    <div class="text-right space-y-1 shrink-0">
+                      <span class="inline-block px-3.5 py-1 rounded-md bg-brandBlue-700 text-white text-xs font-extrabold uppercase tracking-wider">
+                        ${state.docType}
+                      </span>
+                      <p id="doc-preview-number" class="font-mono text-xs font-bold text-slate-900 pt-1">No: ${state.docNumber}</p>
+                      <p class="font-mono text-[11px] text-slate-500 live-clock-text">${state.liveClock}</p>
+                    </div>
+                  </div>
+
+                  <!-- Client & Terms Box -->
+                  <div class="doc-client-terms-panel" style="display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important; column-gap:16px !important; align-items:start !important; width:100% !important; background:#f8fafc !important; padding:14px 16px !important; border:1px solid #cbd5e1 !important; border-left:4px solid #004aad !important; border-radius:10px !important; font-size:12px !important; box-sizing:border-box !important; break-inside:avoid !important; page-break-inside:avoid !important;">
                     <div>
-                      <h3 class="text-lg sm:text-xl font-extrabold text-brandBlue-700 uppercase tracking-tight">${BUSINESS_INFO.name}</h3>
-                      <p class="text-xs font-semibold text-slate-700">${BUSINESS_INFO.location}</p>
-                      <p class="text-xs text-slate-500">${BUSINESS_INFO.address}</p>
-                      <p class="text-xs text-slate-600 font-medium mt-0.5">Tel: ${BUSINESS_INFO.tel} · Email: ${BUSINESS_INFO.email}</p>
+                      <p class="text-[10px] font-extrabold uppercase tracking-wider text-brandBlue-700">${isDeliveryNote ? 'Deliver To' : 'Billed To'}</p>
+                      <p id="doc-preview-client-name" class="font-extrabold text-slate-900 text-sm mt-0.5">${state.docClientName || 'Client / Customer Name'}</p>
+                      <p id="doc-preview-client-contact" class="text-slate-600 mt-0.5">${state.docClientContact || 'Phone / Address'}</p>
+                    </div>
+                    <div style="text-align:right !important; min-width:0 !important;">
+                      <p class="text-[10px] font-extrabold uppercase tracking-wider text-brandBlue-700">Notes / Terms</p>
+                      <p id="doc-preview-notes" class="text-slate-700 mt-0.5" style="text-align:right !important; line-height:1.4 !important; overflow-wrap:anywhere !important;">${state.docNotes || '—'}</p>
                     </div>
                   </div>
-                  <div class="text-right space-y-1">
-                    <span class="inline-block px-3 py-1 rounded-full bg-brandOrange-100 text-brandOrange-700 text-xs font-extrabold uppercase tracking-wider">
-                      ${state.docType}
-                    </span>
-                    <p id="doc-preview-number" class="font-mono text-xs font-bold text-slate-800">No: ${state.docNumber}</p>
-                    <p class="font-mono text-[11px] text-slate-500 live-clock-text">${state.liveClock}</p>
-                  </div>
-                </div>
 
-                <div class="doc-client-terms-panel" style="display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important; column-gap:16px !important; align-items:start !important; width:100% !important; background:#f8fafc !important; padding:16px !important; border:1px solid #e2e8f0 !important; border-radius:16px !important; font-size:12px !important; box-sizing:border-box !important;">
-                  <div>
-                    <p class="text-[10px] font-bold uppercase text-slate-400">${isDeliveryNote ? 'Deliver To' : 'Billed To'}</p>
-                    <p id="doc-preview-client-name" class="font-bold text-slate-900 text-sm mt-0.5">${state.docClientName || 'Client / Customer Name'}</p>
-                    <p id="doc-preview-client-contact" class="text-slate-600 mt-0.5">${state.docClientContact || 'Phone / Address'}</p>
-                  </div>
-                  <div style="text-align:right !important; min-width:0 !important;">
-                    <p class="text-[10px] font-bold uppercase text-slate-400">Notes / Terms</p>
-                    <p id="doc-preview-notes" class="text-slate-700 mt-0.5" style="text-align:right !important; line-height:1.4 !important; overflow-wrap:anywhere !important;">${state.docNotes || '—'}</p>
-                  </div>
-                </div>
-
-                <div class="overflow-x-auto">
-                  <table class="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr class="bg-brandBlue-700 text-white uppercase text-[11px]">
-                        <th class="py-2.5 px-3 rounded-tl-lg">#</th>
-                        <th class="py-2.5 px-3">Description</th>
-                        <th class="py-2.5 px-3 text-center">Qty</th>
-                        ${showMoney ? `<th class="py-2.5 px-3 text-right">Unit Price</th><th class="py-2.5 px-3 text-right">Amount</th>` : ''}
-                        <th class="py-2.5 px-2 rounded-tr-lg text-right no-print"></th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-200">
-                      ${state.docItems.length === 0 ? `
-                        <tr>
-                          <td colspan="${showMoney ? 6 : 4}" class="py-8 text-center text-slate-400">
-                            No items added yet. Select an item from inventory or add a custom line item before generating.
-                          </td>
+                  <!-- Items Table -->
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse text-xs" style="border: 1px solid #cbd5e1;">
+                      <thead>
+                        <tr class="bg-brandBlue-700 text-white uppercase text-[11px] tracking-wide">
+                          <th class="py-2.5 px-3 w-10">#</th>
+                          <th class="py-2.5 px-3">Description</th>
+                          <th class="py-2.5 px-3 text-center w-16">Qty</th>
+                          ${showMoney ? `<th class="py-2.5 px-3 text-right w-28">Unit Price (KES)</th><th class="py-2.5 px-3 text-right w-28">Amount (KES)</th>` : ''}
+                          <th class="py-2.5 px-2 text-right w-8 no-print"></th>
                         </tr>
-                      ` : state.docItems.map((item, i) => `
-                        <tr>
-                          <td class="py-2.5 px-3 font-mono text-slate-500">${i + 1}</td>
-                          <td class="py-2.5 px-3 font-semibold text-slate-900">${item.description}</td>
-                          <td class="py-2.5 px-3 text-center font-mono">${item.qty}</td>
-                          ${showMoney ? `
-                            <td class="py-2.5 px-3 text-right font-mono">${formatKES(item.price)}</td>
-                            <td class="py-2.5 px-3 text-right font-mono font-bold">${formatKES(item.qty * item.price)}</td>
-                          ` : ''}
-                          <td class="py-2.5 px-2 text-right no-print">
-                            <button onclick="removeDocItem('${item.id}')" class="text-red-500 hover:underline font-bold cursor-pointer">✕</button>
-                          </td>
-                        </tr>
-                      `).join('')}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody class="divide-y divide-slate-200">
+                        ${state.docItems.length === 0 ? `
+                          <tr>
+                            <td colspan="${showMoney ? 6 : 4}" class="py-10 text-center text-slate-400">
+                              No items added yet. Select an item from inventory or add a custom line item before generating.
+                            </td>
+                          </tr>
+                        ` : state.docItems.map((item, i) => `
+                          <tr class="${i % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}" style="break-inside: avoid; page-break-inside: avoid;">
+                            <td class="py-2.5 px-3 font-mono text-slate-500">${i + 1}</td>
+                            <td class="py-2.5 px-3 font-semibold text-slate-900">${item.description}</td>
+                            <td class="py-2.5 px-3 text-center font-mono font-semibold">${item.qty}</td>
+                            ${showMoney ? `
+                              <td class="py-2.5 px-3 text-right font-mono text-slate-700">${formatKES(item.price)}</td>
+                              <td class="py-2.5 px-3 text-right font-mono font-bold text-slate-900">${formatKES(item.qty * item.price)}</td>
+                            ` : ''}
+                            <td class="py-2.5 px-2 text-right no-print">
+                              <button onclick="removeDocItem('${item.id}')" class="text-red-500 hover:underline font-bold cursor-pointer">✕</button>
+                            </td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>
 
-                ${showMoney ? `
-                  <div class="flex flex-col items-end space-y-2">
-                    <div class="w-full sm:w-64 bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs">
-                      <div class="flex justify-between text-slate-600">
-                        <span>Subtotal</span>
-                        <span class="font-mono font-bold">KES ${formatKES(docSubtotal)}</span>
+                  <!-- Totals -->
+                  ${showMoney ? `
+                    <div class="flex flex-col items-end space-y-1.5" style="break-inside: avoid; page-break-inside: avoid;">
+                      <div class="w-full sm:w-72 bg-slate-50 p-4 rounded-xl border border-slate-300 space-y-1.5 text-xs">
+                        <div class="flex justify-between text-slate-600">
+                          <span class="font-semibold">Subtotal</span>
+                          <span class="font-mono font-bold text-slate-800">KES ${formatKES(docSubtotal)}</span>
+                        </div>
+                        <div class="flex justify-between text-base font-extrabold text-brandBlue-700 pt-2 border-t-2 border-brandOrange-500">
+                          <span>TOTAL</span>
+                          <span class="font-mono">KES ${formatKES(docSubtotal)}</span>
+                        </div>
                       </div>
-                      <div class="flex justify-between text-base font-extrabold text-brandBlue-700 pt-2 border-t border-slate-300">
-                        <span>TOTAL</span>
-                        <span class="font-mono">KES ${formatKES(docSubtotal)}</span>
+                      ${state.docType === 'Quotation' ? `<p class="text-[11px] font-bold text-brandOrange-700">Price valid for 14 days</p>` : ''}
+                    </div>
+                  ` : ''}
+
+                  <!-- Payment Details -->
+                  ${showPaymentDetails ? `
+                    <div class="bg-blue-50/70 border-l-4 border-brandOrange-500 border border-blue-200 rounded-xl p-4 text-xs space-y-1" style="break-inside: avoid; page-break-inside: avoid;">
+                      <p class="font-extrabold uppercase text-brandBlue-800 tracking-wider text-[11px]">PAYMENT DETAILS (M-PESA PAYBILL)</p>
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-mono text-slate-800">
+                        <p>Paybill: <strong class="text-brandBlue-900">${BUSINESS_INFO.paybill}</strong></p>
+                        <p>Account: <strong class="text-brandBlue-900">${BUSINESS_INFO.accountNumber}</strong></p>
+                        <p>Name: <strong class="text-brandBlue-900">${BUSINESS_INFO.accountName}</strong></p>
                       </div>
                     </div>
-                    <p class="text-xs font-bold text-brandOrange-700">Price valid for 14 days</p>
-                  </div>
-                ` : ''}
-
-                ${showPaymentDetails ? `
-                  <div class="bg-blue-50/70 border-l-4 border-brandOrange-500 border border-blue-200 rounded-xl p-4 text-xs space-y-1">
-                    <p class="font-extrabold uppercase text-brandBlue-800 tracking-wider">PAYMENT DETAILS</p>
-                    <p class="font-mono text-slate-800">Paybill Business Number: <strong>${BUSINESS_INFO.paybill}</strong></p>
-                    <p class="font-mono text-slate-800">Account Number: <strong>${BUSINESS_INFO.accountNumber}</strong></p>
-                    <p class="font-mono text-slate-800">Name: <strong class="text-brandBlue-800">${BUSINESS_INFO.accountName}</strong></p>
-                  </div>
-                ` : ''}
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-slate-200 text-xs">
-                  <div class="space-y-2">
-                    <p class="font-extrabold text-slate-800 uppercase text-[11px]">Issued By: ${BUSINESS_INFO.name}</p>
-                    <p class="text-slate-600 pt-2">Name: ___________________________</p>
-                    <p class="text-slate-600 pt-2">Signature & Stamp: ________________</p>
-                  </div>
-                  <div class="space-y-2">
-                    <p class="font-extrabold text-slate-800 uppercase text-[11px]">Customer Acceptance</p>
-                    <p class="text-slate-600 pt-2">Name: ___________________________</p>
-                    <p class="text-slate-600 pt-2">Signature: _______________________</p>
-                  </div>
+                  ` : ''}
                 </div>
 
-                <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>${BUSINESS_INFO.name}</span>
-                  <span class="font-mono live-clock-text">${state.liveClock}</span>
-                  <span class="font-mono font-semibold">Page 1 of 1</span>
+                <!-- BOTTOM: SIDE-BY-SIDE SIGNATURES ALMOST AT FOOTER + FOOTER -->
+                <div class="mt-auto pt-8 space-y-4" style="break-inside: avoid; page-break-inside: avoid;">
+                  <div class="doc-signatures-grid" style="display:grid !important; grid-template-columns:1fr 1fr !important; column-gap:28px !important; padding-top:14px !important; border-top:1px solid #cbd5e1 !important; font-size:11.5px !important;">
+                    <div class="space-y-3">
+                      <p class="font-extrabold text-brandBlue-800 uppercase text-[10.5px] tracking-wide">Issued By: ${BUSINESS_INFO.name}</p>
+                      <p class="text-slate-600 pt-1">Name: <span class="inline-block border-b border-slate-400 w-40 align-bottom"></span></p>
+                      <p class="text-slate-600 pt-1">Signature &amp; Stamp: <span class="inline-block border-b border-slate-400 w-28 align-bottom"></span></p>
+                      <p class="text-slate-600 pt-1">Date: <span class="inline-block border-b border-slate-400 w-40 align-bottom"></span></p>
+                    </div>
+                    <div class="space-y-3">
+                      <p class="font-extrabold text-brandBlue-800 uppercase text-[10.5px] tracking-wide">Customer Acceptance</p>
+                      <p class="text-slate-600 pt-1">Name: <span class="inline-block border-b border-slate-400 w-40 align-bottom"></span></p>
+                      <p class="text-slate-600 pt-1">Signature: <span class="inline-block border-b border-slate-400 w-36 align-bottom"></span></p>
+                      <p class="text-slate-600 pt-1">Date: <span class="inline-block border-b border-slate-400 w-40 align-bottom"></span></p>
+                    </div>
+                  </div>
+
+                  <div class="doc-preview-footer pt-3 border-t-2 border-brandBlue-700 flex items-center justify-between text-[10.5px] text-slate-600">
+                    <span class="font-bold text-brandBlue-800">${BUSINESS_INFO.name}</span>
+                    <span class="font-mono live-clock-text">${state.liveClock}</span>
+                    <span class="font-mono font-bold text-brandBlue-800">Page 1 of 1</span>
+                  </div>
                 </div>
               </div>
             </div>
