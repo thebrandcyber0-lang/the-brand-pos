@@ -3202,107 +3202,35 @@
           return;
         }
 
+        let sandbox = null;
         try {
-          if (document.fonts && document.fonts.ready) {
-            await document.fonts.ready;
-          }
+          // Clone the card into a fixed off-screen container so modal scroll/layout never shifts the capture
+          sandbox = document.createElement('div');
+          sandbox.style.cssText = 'position:fixed;left:-10000px;top:0;width:480px;background:#ffffff;z-index:-1;pointer-events:none;';
+          const clone = cardEl.cloneNode(true);
+          clone.classList.remove('hidden');
+          clone.style.cssText = 'width:480px;max-width:480px;margin:0;transform:none;overflow:hidden;box-sizing:border-box;';
+          sandbox.appendChild(clone);
+          document.body.appendChild(sandbox);
 
-          const captureWidth = 520;
-          const canvas = await html2canvas(cardEl, {
+          const canvas = await html2canvas(clone, {
             scale: 2,
             useCORS: true,
             backgroundColor: '#ffffff',
             scrollX: 0,
             scrollY: 0,
-            windowWidth: captureWidth,
-            onclone: (clonedDoc) => {
-              const clonedCard = clonedDoc.getElementById('wa-visual-card');
-              if (!clonedCard) return;
-
-              // Detach any ancestor scroll/transform/blur constraints in the clone
-              const stage = clonedDoc.createElement('div');
-              stage.style.cssText = [
-                'position:fixed',
-                'left:-10000px',
-                'top:0',
-                `width:${captureWidth}px`,
-                'padding:0',
-                'margin:0',
-                'background:#ffffff',
-                'overflow:visible',
-                'transform:none',
-                'filter:none'
-              ].join(';');
-
-              clonedCard.classList.remove('hidden');
-              clonedCard.style.cssText = [
-                'display:block',
-                'position:relative',
-                'left:0',
-                'top:0',
-                `width:${captureWidth}px`,
-                'max-width:none',
-                'height:auto',
-                'margin:0',
-                'transform:none',
-                'animation:none',
-                'transition:none',
-                'box-sizing:border-box'
-              ].join(';');
-
-              // Stabilize the header badge pill for html2canvas
-              const headerPill = clonedCard.querySelector('[data-wa-header-pill]');
-              if (headerPill) {
-                headerPill.style.display = 'table';
-                headerPill.style.margin = '8px auto 0';
-                headerPill.style.background = '#f37021';
-                headerPill.style.padding = '5px 12px';
-                headerPill.style.borderRadius = '9999px';
-                headerPill.style.lineHeight = '1.2';
-                headerPill.style.textAlign = 'center';
-                headerPill.style.boxSizing = 'border-box';
-              }
-
-              // Stabilize the orange balance bar for html2canvas
-              const orangeBar = clonedCard.querySelector('[data-wa-balance-bar]');
-              if (orangeBar) {
-                orangeBar.style.display = 'table';
-                orangeBar.style.width = '100%';
-                orangeBar.style.tableLayout = 'fixed';
-                orangeBar.style.background = '#f37021';
-                orangeBar.style.backgroundImage = 'none';
-                orangeBar.style.padding = '12px 16px';
-                orangeBar.style.boxSizing = 'border-box';
-
-                const cells = orangeBar.children;
-                if (cells[0]) {
-                  cells[0].style.display = 'table-cell';
-                  cells[0].style.verticalAlign = 'middle';
-                  cells[0].style.textAlign = 'left';
-                  cells[0].style.lineHeight = '1.2';
-                }
-                if (cells[1]) {
-                  cells[1].style.display = 'table-cell';
-                  cells[1].style.verticalAlign = 'middle';
-                  cells[1].style.textAlign = 'right';
-                  cells[1].style.whiteSpace = 'nowrap';
-                  cells[1].style.lineHeight = '1.2';
-                }
-              }
-
-              clonedDoc.body.innerHTML = '';
-              stage.appendChild(clonedCard);
-              clonedDoc.body.appendChild(stage);
-            }
+            windowWidth: 480,
+            windowHeight: clone.scrollHeight
           });
           state.waImagePreviewUrl = canvas.toDataURL('image/png');
         } catch (_) {
           showToast('Could not render statement image.', 'error');
         } finally {
+          if (sandbox && sandbox.parentNode) sandbox.parentNode.removeChild(sandbox);
           state.waImageGenerating = false;
           render();
         }
-      }, 150);
+      }, 120);
     }
 
     function downloadWhatsAppImageFile() {
@@ -4668,8 +4596,8 @@
       const isPartial = debt.balance > 0 && debt.amountPaid > 0;
 
       return `
-        <div class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-start justify-center p-4 no-print overflow-hidden">
-          <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full mt-0 p-6 border border-slate-200 space-y-4 max-h-[calc(100vh-2rem)] overflow-y-auto self-start">
+        <div class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 no-print overflow-hidden">
+          <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-4 sm:p-6 border border-slate-200 space-y-4 max-h-[90dvh] overflow-y-auto overflow-x-hidden overscroll-contain box-border">
             <div class="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
                 <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">WhatsApp Image Generator</span>
@@ -4678,18 +4606,18 @@
               <button onclick="state.waImageModal = null; state.waImagePreviewUrl = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
             </div>
 
-            <div id="wa-visual-card" class="${state.waImagePreviewUrl ? 'hidden' : ''} overflow-hidden rounded-xl bg-white text-slate-900 border border-slate-200 shadow-sm">
+            <div id="wa-visual-card" class="${state.waImagePreviewUrl ? 'hidden' : ''} w-full max-w-full box-border overflow-hidden rounded-xl bg-white text-slate-900 border border-slate-200 shadow-sm">
               <div class="relative overflow-hidden bg-gradient-to-r from-[#003885] via-[#004aad] to-[#0b5ed7] px-4 py-4 sm:px-5 sm:py-5 text-white border-b-4 border-[#f37021]">
                 <div class="flex items-center gap-3">
                   ${state.customLogoSrc ? `<img src="${state.customLogoSrc}" alt="The Brand Cyber logo" class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white object-contain p-1 shrink-0">` : `<div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white flex items-center justify-center text-[#004aad] font-black text-xs text-center leading-tight shrink-0">THE<br>BRAND<br>CYBER</div>`}
                   <div class="min-w-0 flex-1">
-                    <h4 class="text-[12px] sm:text-[14px] font-extrabold leading-tight tracking-tight whitespace-nowrap">${BUSINESS_INFO.name}</h4>
+                    <h4 class="text-[12px] sm:text-[14px] font-extrabold leading-tight tracking-tight break-words">${BUSINESS_INFO.name}</h4>
                     <p class="text-[9px] sm:text-[11px] text-blue-100 mt-1">${BUSINESS_INFO.location}</p>
                     <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1.5 text-[8px] sm:text-[10px] text-white/95">
                       <span>Tel: ${BUSINESS_INFO.tel}</span>
                       <span>Email: ${BUSINESS_INFO.email}</span>
                     </div>
-                    <p data-wa-header-pill class="block w-fit max-w-full mx-auto mt-2 rounded-full bg-[#f37021] px-3 py-1 text-[8px] sm:text-[9px] leading-tight font-bold text-white text-center whitespace-normal break-words">
+                    <p class="block w-fit max-w-full mx-auto mt-2 rounded-full bg-[#f37021] px-2 py-1 text-[7px] sm:text-[8px] leading-tight font-bold text-white text-center whitespace-normal break-words">
                       ${isAck ? 'Payment acknowledgement' : 'Debt statement'} · ${isAck ? `${ack.date} ${ack.time}` : getNowFormatted().full}
                     </p>
                   </div>
@@ -4701,7 +4629,7 @@
                   <div>
                     <h5 class="text-base sm:text-xl font-extrabold text-[#003885]">${isAck ? 'Payment received' : `Hello ${debt.customerName},`}</h5>
                     ${!isAck && debt.phone ? `<p class="text-[9px] sm:text-[10px] text-slate-500 mt-1">Customer tel: ${debt.phone}</p>` : ''}
-                    <p class="text-[9px] sm:text-[10px] text-slate-500 mt-1 whitespace-nowrap">${isAck ? 'Thank you. Here is your payment update.' : 'This is a friendly reminder of your outstanding balance.'}</p>
+                    <p class="text-[9px] sm:text-[10px] text-slate-500 mt-1 break-words">${isAck ? 'Thank you. Here is your payment update.' : 'This is a friendly reminder of your outstanding balance.'}</p>
                   </div>
                   <span class="shrink-0 rounded-full px-2 py-1 text-[9px] sm:text-[10px] font-extrabold uppercase ${
                     isAck
@@ -4748,9 +4676,9 @@
                   <div class="flex justify-between gap-3"><span class="text-slate-500">Paid so far</span><strong>KES ${formatKES(debt.amountPaid)}</strong></div>
                 </div>
 
-                <div data-wa-balance-bar class="box-border rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-3.5 py-2.5 text-white flex items-center justify-between gap-3 min-w-0">
-                  <span class="shrink-0 text-xs sm:text-sm font-extrabold leading-none">${isAck ? 'Balance remaining' : 'Balance due'}</span>
-                  <strong class="text-right text-xs sm:text-sm font-extrabold font-mono leading-none whitespace-nowrap">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
+                <div class="rounded-xl bg-gradient-to-r from-[#f37021] to-[#ff8500] px-2 py-2 sm:px-3 sm:py-2 text-white flex flex-row items-center justify-between gap-2 min-w-0">
+                  <span class="shrink-0 text-[10px] sm:text-sm font-extrabold leading-tight">${isAck ? 'Balance remaining' : 'Balance due'}</span>
+                  <strong class="min-w-0 text-right text-[10px] sm:text-sm font-extrabold tracking-tight leading-tight whitespace-nowrap">KES ${formatKES(isAck ? ack.balanceAfter : debt.balance)}</strong>
                 </div>
 
                 ${isAck ? `<p class="text-center text-[9px] sm:text-[11px] text-slate-500 leading-relaxed">Thank you for your payment and continued support.</p>` : `<div class="text-center text-[9px] sm:text-[11px] text-slate-600 leading-relaxed"><p class="font-semibold">Paybill: 542542 · Acc: 130600 · Name: Hemstone</p><p class="mt-1 font-semibold">Thank you</p></div>`}
