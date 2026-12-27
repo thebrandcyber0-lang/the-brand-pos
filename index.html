@@ -4226,6 +4226,7 @@
               <div>
                 <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">Checkout</h2>
                 <p class="text-xs text-slate-500">${BUSINESS_INFO.name} · ${BUSINESS_INFO.location}</p>
+                <p class="text-[11px] text-slate-400 mt-1">Scroll the product list to browse stock; your current sale stays beside it.</p>
               </div>
               <div class="text-xs font-mono bg-white px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 shadow-2xs">
                 Live Time: <span class="font-bold text-brandBlue-600 live-clock-text">${state.liveClock}</span>
@@ -4284,7 +4285,7 @@
                 </button>
               </div>
             ` : `
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 max-h-[calc(100vh-22rem)] min-h-[16rem] overflow-y-auto overscroll-contain pr-2 pb-2 content-start" aria-label="Scrollable stock items">
               ${filteredItems.map(item => {
                 const qty = state.cardQtys[item.id] || 1;
                 const outOfStock = item.trackStock && item.stock <= 0;
@@ -4335,7 +4336,7 @@
             `}
           </div>
 
-          <div class="xl:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-md p-5 sticky top-6 space-y-5">
+          <div class="xl:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-md p-5 sticky top-4 self-start max-h-[calc(100vh-2rem)] overflow-y-auto overscroll-contain space-y-5">
             <div class="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 class="text-lg font-extrabold text-slate-900">Current Sale</h3>
