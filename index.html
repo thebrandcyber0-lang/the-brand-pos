@@ -416,7 +416,7 @@
 
     // Configure these two values from Supabase: Project Settings > API.
     // Keep the anon/public key only; never place a service-role key in this browser file.
-    const SUPABASE_CONFIG = { url: 'https://YOUR_PROJECT.supabase.co', anonKey: 'YOUR_SUPABASE_ANON_KEY' };
+    const SUPABASE_CONFIG = { url: 'https://gvkyhvkzknhuuhmhwkaz.supabase.co', anonKey: 'sb_publishable_XJGwIdU7xDmeacT-O6OypQ_QsQd8INV' };
     let supabaseClient = null;
     function getSupabaseClient() {
       if (supabaseClient) return supabaseClient;
@@ -435,13 +435,15 @@
       paybill: "542542",
       accountNumber: "130600",
       accountName: "Hemstone",
-      universalPassword: "admin4358"
     };
 
     const state = {
       pageLoaderVisible: true,
       isAuthenticated: false,
       username: '',
+      employeeEmail: '',
+      employeeRole: '',
+      employeeId: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
       resetCodeDigest: '',
@@ -983,24 +985,36 @@
       }
     }
 
+    async function loadEmployeeProfile(user) {
+      const client = getSupabaseClient();
+      if (!client || !user) throw new Error('Authentication service is unavailable.');
+      const { data, error } = await client
+        .from('employee_profiles')
+        .select('id, display_name, role, active')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('No employee profile was found for this account. Ask the administrator to check your employee record.');
+      if (data.active !== true) throw new Error('This employee account is inactive. Contact the administrator.');
+      if (!['administrator', 'manager', 'cashier'].includes(data.role)) throw new Error('This account has an invalid employee role. Contact the administrator.');
+      state.employeeId = data.id;
+      state.employeeEmail = user.email || '';
+      state.employeeRole = data.role;
+      state.username = data.display_name || user.email || 'Employee';
+      state.isAuthenticated = true;
+      state.activeTab = 'checkout';
+      state.mobileNavOpen = false;
+      localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
+      persistViewState();
+    }
+
     async function initApp() {
       state.pageLoaderVisible = true;
       try {
-        const universalHash = await hashPassword(BUSINESS_INFO.universalPassword);
-        // The administrator password is intentionally standardized across all
-        // devices for this POS deployment. Replace any older device-local hash.
-        const storedHash = universalHash;
-        localStorage.setItem(STORAGE_KEYS.PASS_HASH, universalHash);
-
-        const savedUser = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
-        if (savedUser && !state.username) {
-          state.username = savedUser;
-        }
-
-        // sessionStorage survives F5/reload in this tab, but clears when the
-        // browser session ends. Refresh therefore preserves login and page state.
+        // Authentication is handled by Supabase Auth; local username/password
+        // hashes are deliberately not used for access control.
         restoreViewState();
-        state.isAuthenticated = sessionStorage.getItem(STORAGE_KEYS.AUTH_SESSION) === 'true';
+        state.isAuthenticated = false;
         state.mobileNavOpen = false;
         localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, state.activeTab || 'checkout');
 
@@ -1050,6 +1064,19 @@
           state.forgotPasswordModalOpen = true;
           state.resetEmailStatus = 'If your recovery link is valid, enter your new password below.';
         }
+        const { data: sessionData, error: sessionError } = await authClient.auth.getSession();
+        if (!sessionError && sessionData && sessionData.session) {
+          try {
+            await loadEmployeeProfile(sessionData.session.user);
+          } catch (profileError) {
+            console.error('Employee profile error:', profileError);
+            await authClient.auth.signOut();
+            state.isAuthenticated = false;
+            state.loginError = profileError.message || 'Could not load employee access.';
+          }
+        }
+      } else {
+        state.loginError = 'Supabase is not configured. Please contact the administrator.';
       }
 
       updateLiveClocks();
@@ -1125,36 +1152,34 @@
       e.preventDefault();
       const userInput = document.getElementById('login-username').value.trim();
       const passInput = document.getElementById('login-password').value;
-
       if (!userInput || !passInput) {
-        state.loginError = 'Please enter both username and password.';
+        state.loginError = 'Please enter your work email and password.';
         render();
         return;
       }
-
-      const finishLoginProgress = beginTopProgress('Verifying password...');
+      const client = getSupabaseClient();
+      if (!client) {
+        state.loginError = 'Supabase is not configured. Please contact the administrator.';
+        render();
+        return;
+      }
+      const finishLoginProgress = beginTopProgress('Signing in securely...');
       try {
-        // Use the standardized administrator password hash initialized on every device.
-        const inputHash = await hashPassword(passInput);
-        const storedHash = localStorage.getItem(STORAGE_KEYS.PASS_HASH);
-
-        if (storedHash && inputHash === storedHash) {
-          state.username = userInput;
-          state.isAuthenticated = true;
-          sessionStorage.setItem(STORAGE_KEYS.AUTH_SESSION, 'true');
-          state.activeTab = 'checkout';
-          state.mobileNavOpen = false;
-          localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
-          persistViewState();
-          state.loginError = '';
-          state.showLoginPassword = false;
-          saveData();
-          render();
-          showToast(`Welcome back, ${state.username}!`);
-        } else {
-          state.loginError = 'Invalid administrator password. Please try again.';
-          render();
-        }
+        const { data, error } = await client.auth.signInWithPassword({ email: userInput, password: passInput });
+        if (error) throw error;
+        await loadEmployeeProfile(data.user);
+        state.loginError = '';
+        state.showLoginPassword = false;
+        saveData();
+        render();
+        showToast(`Welcome, ${state.username}!`);
+      } catch (err) {
+        try { await client.auth.signOut(); } catch (_) {}
+        state.isAuthenticated = false;
+        state.employeeRole = '';
+        state.employeeId = '';
+        state.loginError = err.message || 'Sign-in failed. Check your email and password.';
+        render();
       } finally {
         finishLoginProgress();
       }
@@ -1175,9 +1200,11 @@
       }
       try {
         const redirectTo = window.location.origin + window.location.pathname + '?password-recovery=1';
-        const { error } = await client.auth.resetPasswordForEmail(BUSINESS_INFO.email, { redirectTo });
+        const recoveryEmail = (state.employeeEmail || (document.getElementById('login-username') && document.getElementById('login-username').value) || '').trim();
+        if (!recoveryEmail) throw new Error('Enter your work email on the sign-in screen first.');
+        const { error } = await client.auth.resetPasswordForEmail(recoveryEmail, { redirectTo });
         if (error) throw error;
-        state.resetEmailStatus = `Password recovery link sent to ${BUSINESS_INFO.email}. Open the link on this device to choose a new password.`;
+        state.resetEmailStatus = `Password recovery link sent to ${recoveryEmail}. Open the link on this device to choose a new password.`;
       } catch (err) { state.resetError = err.message || 'Could not send the Supabase recovery email.'; }
       state.sendingResetEmail = false;
       render();
@@ -1190,23 +1217,29 @@
       if (newPass.length < 6) { state.resetError = 'Password must be at least 6 characters.'; render(); return; }
       if (newPass !== confirmPass) { state.resetError = 'Passwords do not match.'; render(); return; }
       const client = getSupabaseClient();
-      if (navigator.onLine && client) {
-        try {
-          const { error } = await client.auth.updateUser({ password: newPass });
-          if (error) throw error;
-        } catch (err) { state.resetError = err.message || 'Password update failed. Open the recovery email link first.'; render(); return; }
-      } else if (navigator.onLine && !client) {
-        state.resetError = 'Configure Supabase before using email password recovery. Offline Quick Access works only without an internet connection.'; render(); return;
-      }
-      const newHash = await hashPassword(newPass);
-      localStorage.setItem(STORAGE_KEYS.PASS_HASH, newHash);
+      if (!client) { state.resetError = 'Supabase is not configured. Password changes require an internet connection.'; render(); return; }
+      try {
+        const { error } = await client.auth.updateUser({ password: newPass });
+        if (error) throw error;
+      } catch (err) { state.resetError = err.message || 'Password update failed. Open the recovery email link first.'; render(); return; }
       state.forgotPasswordModalOpen = false; state.resetEmailStatus = ''; state.resetError = ''; state.loginError = '';
-      render(); showToast(navigator.onLine ? 'Supabase password updated. Sign in with your new password.' : 'Offline Quick Access password updated on this device.');
+      await client.auth.signOut();
+      state.isAuthenticated = false; state.employeeRole = ''; state.employeeId = ''; state.username = '';
+      render(); showToast('Password updated. Sign in with your new password.');
     }
 
-    function handleLogout() {
+    async function handleLogout() {
       closeBarcodeScanner();
+      const client = getSupabaseClient();
+      if (client) {
+        const { error } = await client.auth.signOut();
+        if (error) { showToast(error.message || 'Could not sign out. Please try again.', 'error'); return; }
+      }
       state.isAuthenticated = false;
+      state.employeeRole = '';
+      state.employeeId = '';
+      state.employeeEmail = '';
+      state.username = '';
       state.activeTab = 'checkout';
       state.mobileNavOpen = false;
       localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, 'checkout');
@@ -3970,14 +4003,14 @@
 
             <form onsubmit="handleLogin(event)" class="mt-8 space-y-5">
               <div>
-                <label class="block text-sm font-semibold text-slate-700 mb-1.5">Username</label>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">Work email</label>
                 <input
                   id="login-username"
-                  type="text"
-                  value="${state.username}"
+                  type="email"
+                  value="${state.employeeEmail || ''}"
                   required
-                  autocomplete="off"
-                  placeholder="Enter your username"
+                  autocomplete="username"
+                  placeholder="Enter your work email"
                   class="w-full px-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-brandBlue-600 focus:bg-white transition"
                 />
               </div>
@@ -4009,7 +4042,7 @@
                   >
                     Forgot password?
                   </button>
-                  <span class="text-[11px] text-slate-400">SHA-256 protected</span>
+                  <span class="text-[11px] text-slate-400">Secure employee sign-in</span>
                 </div>
               </div>
 
@@ -4044,6 +4077,13 @@
         { id: 'settings', label: 'Settings', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>` },
       ];
 
+      const roleTabs = {
+        administrator: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings'],
+        manager: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents'],
+        cashier: ['checkout']
+      };
+      const allowedTabs = roleTabs[state.employeeRole] || [];
+      const visibleNavItems = navItems.filter(item => allowedTabs.includes(item.id));
       const pendingDebtsCount = state.debts.filter(d => d.balance > 0).length;
 
       return `
@@ -4088,7 +4128,7 @@
             </div>
 
             <nav class="mt-2 px-3 space-y-1">
-              ${navItems.map(item => {
+              ${visibleNavItems.map(item => {
                 const isActive = state.activeTab === item.id;
                 return `
                   <button
