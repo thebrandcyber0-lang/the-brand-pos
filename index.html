@@ -446,6 +446,7 @@
       employeeId: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
+      passwordRecoveryActive: false,
       resetCodeDigest: '',
       resetCodeExpiresAt: 0,
       resetEmailStatus: '',
@@ -1069,6 +1070,7 @@
       if (authClient) {
         authClient.auth.onAuthStateChange((event) => {
           if (event === 'PASSWORD_RECOVERY') {
+            state.passwordRecoveryActive = true;
             state.forgotPasswordModalOpen = true;
             state.resetEmailStatus = 'Recovery link verified. Enter your new password below.';
             render();
@@ -1076,10 +1078,11 @@
         });
         if (new URLSearchParams(window.location.search).has('password-recovery')) {
           state.forgotPasswordModalOpen = true;
-          state.resetEmailStatus = 'If your recovery link is valid, enter your new password below.';
+          state.resetEmailStatus = 'Verifying your secure recovery link…';
         }
         const { data: sessionData, error: sessionError } = await authClient.auth.getSession();
-        if (!sessionError && sessionData && sessionData.session) {
+        const isPasswordRecoveryRoute = new URLSearchParams(window.location.search).has('password-recovery');
+        if (!isPasswordRecoveryRoute && !sessionError && sessionData && sessionData.session) {
           try {
             await loadEmployeeProfile(sessionData.session.user);
           } catch (profileError) {
@@ -1199,27 +1202,38 @@
       }
     }
 
-    async function openForgotPasswordModal() {
+    function openForgotPasswordModal() {
       state.resetError = '';
+      state.passwordRecoveryActive = false;
       state.forgotPasswordModalOpen = true;
-      state.sendingResetEmail = true;
-      state.resetEmailStatus = 'Connecting to Supabase Auth...';
+      state.resetEmailStatus = '';
       render();
-      const client = getSupabaseClient();
-      if (!client) {
-        state.sendingResetEmail = false;
-        state.resetEmailStatus = 'Supabase is not configured. Add your project URL and anon key in SUPABASE_CONFIG. Offline Quick Access is available only when the device is offline.';
-        render();
-        return;
+      const emailInput = document.getElementById('reset-email');
+      if (emailInput && !emailInput.value) {
+        const loginEmail = document.getElementById('login-username');
+        if (loginEmail && loginEmail.value.trim()) emailInput.value = loginEmail.value.trim();
       }
+    }
+
+    async function handleSendPasswordReset(e) {
+      e.preventDefault();
+      state.resetError = '';
+      const email = (document.getElementById('reset-email')?.value || '').trim();
+      if (!email) { state.resetError = 'Enter the work email registered to your POS account.'; render(); return; }
+      const client = getSupabaseClient();
+      if (!client) { state.resetError = 'Password recovery is unavailable because Supabase is not configured.'; render(); return; }
+      state.sendingResetEmail = true;
+      state.resetEmailStatus = 'Sending secure recovery email…';
+      render();
       try {
         const redirectTo = window.location.origin + window.location.pathname + '?password-recovery=1';
-        const recoveryEmail = (state.employeeEmail || (document.getElementById('login-username') && document.getElementById('login-username').value) || '').trim();
-        if (!recoveryEmail) throw new Error('Enter your work email on the sign-in screen first.');
-        const { error } = await client.auth.resetPasswordForEmail(recoveryEmail, { redirectTo });
+        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo });
         if (error) throw error;
-        state.resetEmailStatus = `Password recovery link sent to ${recoveryEmail}. Open the link on this device to choose a new password.`;
-      } catch (err) { state.resetError = err.message || 'Could not send the Supabase recovery email.'; }
+        state.resetEmailStatus = `If an account exists for ${email}, Supabase will send a password-reset link. Check the inbox and spam folder, then open the link on this device.`;
+      } catch (err) {
+        state.resetError = err.message || 'Could not send the password-reset email.';
+        state.resetEmailStatus = '';
+      }
       state.sendingResetEmail = false;
       render();
     }
@@ -3980,35 +3994,43 @@
           <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 space-y-4">
             <div class="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 class="text-lg font-extrabold text-slate-900">Email Password Reset</h3>
-                <p class="text-xs text-slate-500 mt-0.5">Sent to inbox: <strong class="text-brandBlue-700">${BUSINESS_INFO.email}</strong></p>
+                <h3 class="text-lg font-extrabold text-slate-900">${state.passwordRecoveryActive ? 'Choose a new password' : 'Reset your password'}</h3>
+                <p class="text-xs text-slate-500 mt-0.5">${state.passwordRecoveryActive ? 'Create a new password for your POS account.' : 'Enter the work email registered to your POS account.'}</p>
               </div>
-              <button onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
+              <button onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="text-slate-400 hover:text-slate-700 font-bold cursor-pointer" aria-label="Close">✕</button>
             </div>
 
-            <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700 space-y-2">
-              <p class="font-semibold text-brandBlue-900">${state.resetEmailStatus}</p>
-              <button type="button" onclick="openForgotPasswordModal()" ${state.sendingResetEmail ? 'disabled' : ''} class="text-[11px] font-extrabold text-brandBlue-700 hover:underline disabled:opacity-50 cursor-pointer">${state.sendingResetEmail ? 'Sending email...' : 'Resend Recovery Email'}</button>
-            </div>
-            <form onsubmit="handleResetPasswordConfirm(event)" class="space-y-3">
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">New Password</label>
-                <div class="relative"><input id="reset-new-pass" type="password" required placeholder="Enter new password" class="w-full pr-12 px-3.5 py-2 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showResetNewPassword','reset-new-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
-                <div class="relative"><input id="reset-confirm-pass" type="password" required placeholder="Confirm new password" class="w-full pr-12 px-3.5 py-2 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showResetConfirmPassword','reset-confirm-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
-              </div>
-
-              ${state.resetError ? `
-                <div class="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">${state.resetError}</div>
-              ` : ''}
-
-              <div class="pt-2 flex justify-end gap-2">
-                <button type="button" onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
-                <button type="submit" class="px-5 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold cursor-pointer">Save New Password</button>
-              </div>
-            </form>
+            ${!state.passwordRecoveryActive ? `
+              ${state.resetEmailStatus ? `<div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700"><p class="font-semibold text-brandBlue-900">${state.resetEmailStatus}</p></div>` : ''}
+              <form onsubmit="handleSendPasswordReset(event)" class="space-y-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Registered work email</label>
+                  <input id="reset-email" type="email" required autocomplete="email" placeholder="name@example.com" value="${(document.getElementById('login-username')?.value || state.employeeEmail || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}" class="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm" />
+                </div>
+                ${state.resetError ? `<div class="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">${state.resetError}</div>` : ''}
+                <div class="pt-2 flex justify-end gap-2">
+                  <button type="button" onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
+                  <button type="submit" ${state.sendingResetEmail ? 'disabled' : ''} class="px-5 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50">${state.sendingResetEmail ? 'Sending…' : 'Send reset link'}</button>
+                </div>
+              </form>
+            ` : `
+              <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700"><p class="font-semibold text-brandBlue-900">${state.resetEmailStatus || 'Recovery link verified. Enter your new password below.'}</p></div>
+              <form onsubmit="handleResetPasswordConfirm(event)" class="space-y-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">New Password</label>
+                  <div class="relative"><input id="reset-new-pass" type="password" required minlength="6" autocomplete="new-password" placeholder="Enter new password" class="w-full pr-12 px-3.5 py-3 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showResetNewPassword','reset-new-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
+                  <div class="relative"><input id="reset-confirm-pass" type="password" required minlength="6" autocomplete="new-password" placeholder="Confirm new password" class="w-full pr-12 px-3.5 py-3 rounded-xl border border-slate-300 text-sm" /><button type="button" onclick="togglePasswordVisibility('showResetConfirmPassword','reset-confirm-pass')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500">${EyeIconSVG(false)}</button></div>
+                </div>
+                ${state.resetError ? `<div class="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">${state.resetError}</div>` : ''}
+                <div class="pt-2 flex justify-end gap-2">
+                  <button type="button" onclick="state.forgotPasswordModalOpen = false; state.resetError = ''; render();" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
+                  <button type="submit" class="px-5 py-2 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-xs font-extrabold cursor-pointer">Save New Password</button>
+                </div>
+              </form>
+            `}
           </div>
         </div>
       `;
