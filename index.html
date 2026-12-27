@@ -444,6 +444,10 @@
       employeeEmail: '',
       employeeRole: '',
       employeeId: '',
+      employeeAdminRows: [],
+      employeeAdminLoading: false,
+      employeeAdminLoaded: false,
+      employeeAdminError: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
       passwordRecoveryActive: false,
@@ -4120,10 +4124,11 @@
         { id: 'reports', label: 'Reports', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>` },
         { id: 'documents', label: 'Documents', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>` },
         { id: 'settings', label: 'Settings', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>` },
+        { id: 'employees', label: 'Employees', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m16-10a4 4 0 10-8 0 4 4 0 008 0zm4 10v-2a4 4 0 00-3-3.87"/><circle cx="9" cy="7" r="4"/>` },
       ];
 
       const roleTabs = {
-        administrator: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings'],
+        administrator: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'employees'],
         manager: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents'],
         cashier: ['checkout']
       };
@@ -6274,6 +6279,97 @@
       `;
     }
 
+    function employeeAdminEscape(value) {
+      return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+
+    async function employeeAdminCall(body) {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Supabase is not configured.');
+      const { data, error } = await client.functions.invoke('employee-admin', { body });
+      if (error) throw new Error(error.message || 'Employee management request failed.');
+      if (data?.error) throw new Error(data.error);
+      return data;
+    }
+
+    async function loadEmployeeAdminRows() {
+      if (!requireEmployeeRole(['administrator'], 'manage employee accounts')) return;
+      state.employeeAdminLoading = true; state.employeeAdminError = ''; render();
+      try {
+        const result = await employeeAdminCall({ action: 'list' });
+        state.employeeAdminRows = Array.isArray(result.employees) ? result.employees : [];
+        state.employeeAdminLoaded = true;
+      } catch (err) { state.employeeAdminError = err.message || 'Could not load employees.'; }
+      state.employeeAdminLoading = false; render();
+    }
+
+    async function handleCreateEmployee(e) {
+      e.preventDefault();
+      if (!requireEmployeeRole(['administrator'], 'create employee accounts')) return;
+      const displayName = document.getElementById('emp-new-name')?.value.trim();
+      const email = document.getElementById('emp-new-email')?.value.trim().toLowerCase();
+      const password = document.getElementById('emp-new-password')?.value || '';
+      const role = document.getElementById('emp-new-role')?.value || 'cashier';
+      if (!displayName || !email || password.length < 8) { showToast('Enter a name, valid email and temporary password of at least 8 characters.', 'error'); return; }
+      try {
+        await employeeAdminCall({ action: 'create', display_name: displayName, email, password, role });
+        e.target.reset(); showToast('Employee account created. Share the temporary password privately and ask the employee to change it.');
+        await loadEmployeeAdminRows();
+      } catch (err) { showToast(err.message || 'Could not create employee.', 'error'); }
+    }
+
+    async function handleEmployeeUpdate(id) {
+      if (!requireEmployeeRole(['administrator'], 'change employee roles')) return;
+      const role = document.getElementById(`emp-role-${id}`)?.value;
+      try { await employeeAdminCall({ action: 'update', id, role }); showToast('Employee role updated.'); await loadEmployeeAdminRows(); }
+      catch (err) { showToast(err.message || 'Could not update employee.', 'error'); }
+    }
+
+    async function handleEmployeeActiveToggle(id, active) {
+      if (!requireEmployeeRole(['administrator'], 'activate or deactivate employee accounts')) return;
+      const verb = active ? 'activate' : 'deactivate';
+      if (!confirm(`Are you sure you want to ${verb} this employee account?`)) return;
+      try { await employeeAdminCall({ action: 'set_active', id, active }); showToast(`Employee account ${active ? 'activated' : 'deactivated'}.`); await loadEmployeeAdminRows(); }
+      catch (err) { showToast(err.message || 'Could not change employee status.', 'error'); }
+    }
+
+    async function handleEmployeePasswordReset(email) {
+      if (!requireEmployeeRole(['administrator'], 'send employee password resets')) return;
+      if (!confirm(`Send a password-reset email to ${email}?`)) return;
+      try {
+        const client = getSupabaseClient();
+        const redirectTo = window.location.origin + window.location.pathname + '?password-recovery=1';
+        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo });
+        if (error) throw error;
+        showToast('Password-reset email requested. Ask the employee to check their inbox and spam folder.');
+      } catch (err) { showToast(err.message || 'Could not send password-reset email.', 'error'); }
+    }
+
+    function renderEmployeesView() {
+      const rows = state.employeeAdminRows || [];
+      return `
+        <div class="max-w-5xl space-y-6">
+          <div><h2 class="text-2xl font-extrabold text-slate-900">Employee Management</h2><p class="text-sm text-slate-500 mt-1">Create staff accounts, assign roles, activate or deactivate access, and send password-reset emails.</p></div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <h3 class="font-extrabold text-slate-900">Add New Employee</h3>
+            <form onsubmit="handleCreateEmployee(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block text-xs font-bold text-slate-600 mb-1">Employee full name</label><input id="emp-new-name" required maxlength="100" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" placeholder="e.g. Jane Doe" /></div>
+              <div><label class="block text-xs font-bold text-slate-600 mb-1">Work email</label><input id="emp-new-email" type="email" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" placeholder="employee@example.com" /></div>
+              <div><label class="block text-xs font-bold text-slate-600 mb-1">Temporary password (minimum 8 characters)</label><input id="emp-new-password" type="password" minlength="8" required autocomplete="new-password" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+              <div><label class="block text-xs font-bold text-slate-600 mb-1">Employee role</label><select id="emp-new-role" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm"><option value="cashier">Cashier</option><option value="manager">Manager</option></select><p class="text-[11px] text-slate-500 mt-1">Administrator accounts should be assigned only through a controlled owner process.</p></div>
+              <div class="sm:col-span-2"><button type="submit" class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-sm font-bold">Create Employee Account</button></div>
+            </form>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex items-center justify-between gap-3"><div><h3 class="font-extrabold text-slate-900">Existing Employees</h3><p class="text-xs text-slate-500">Changing a role affects access on the employee's next login or profile refresh.</p></div><button type="button" onclick="loadEmployeeAdminRows()" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold">Refresh</button></div>
+            ${state.employeeAdminLoading ? '<p class="text-sm text-slate-500">Loading employees…</p>' : ''}
+            ${state.employeeAdminError ? `<p class="p-3 rounded-lg bg-red-50 text-red-700 text-sm">${employeeAdminEscape(state.employeeAdminError)}</p>` : ''}
+            ${!state.employeeAdminLoading && rows.length ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left border-b text-xs text-slate-500"><th class="py-2 pr-3">Employee</th><th class="py-2 pr-3">Email</th><th class="py-2 pr-3">Role</th><th class="py-2 pr-3">Status</th><th class="py-2">Actions</th></tr></thead><tbody>${rows.map(row => `<tr class="border-b border-slate-100"><td class="py-3 pr-3 font-semibold">${employeeAdminEscape(row.display_name)}</td><td class="py-3 pr-3">${employeeAdminEscape(row.email)}</td><td class="py-3 pr-3"><select id="emp-role-${employeeAdminEscape(row.id)}" class="border rounded-lg px-2 py-1" ${row.id === state.employeeId ? 'disabled title="You cannot change your own role here"' : ''}><option value="cashier" ${row.role==='cashier'?'selected':''}>Cashier</option><option value="manager" ${row.role==='manager'?'selected':''}>Manager</option><option value="administrator" ${row.role==='administrator'?'selected':''}>Administrator</option></select></td><td class="py-3 pr-3"><span class="font-bold ${row.active?'text-green-700':'text-red-600'}">${row.active?'Active':'Inactive'}</span></td><td class="py-3"><div class="flex flex-wrap gap-2"><button type="button" onclick="handleEmployeeUpdate('${employeeAdminEscape(row.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-bold">Save role</button><button type="button" onclick="handleEmployeePasswordReset('${employeeAdminEscape(row.email)}')" class="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-700 text-xs font-bold">Send reset</button>${row.id !== state.employeeId ? `<button type="button" onclick="handleEmployeeActiveToggle('${employeeAdminEscape(row.id)}', ${!row.active})" class="px-2.5 py-1.5 rounded-lg ${row.active?'bg-red-50 text-red-700':'bg-green-50 text-green-700'} text-xs font-bold">${row.active?'Deactivate':'Activate'}</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : (!state.employeeAdminLoading ? '<p class="text-sm text-slate-500">No employee accounts found yet. Use the form above to add one.</p>' : '')}
+            <p class="text-[11px] text-slate-500">For security, this page does not display passwords. Employees reset their own passwords through the email link.</p>
+          </div>
+        </div>`;
+    }
+
     function renderSettingsView() {
       return `
         <div class="max-w-3xl space-y-6">
@@ -6575,6 +6671,7 @@
         case 'reports': activeContent = renderReportsView(); break;
         case 'documents': activeContent = renderDocumentsView(); break;
         case 'settings': activeContent = renderSettingsView(); break;
+        case 'employees': activeContent = renderEmployeesView(); if (!state.employeeAdminLoading && !state.employeeAdminLoaded && !state.employeeAdminError) loadEmployeeAdminRows(); break;
         default: activeContent = renderCheckoutView();
       }
 
