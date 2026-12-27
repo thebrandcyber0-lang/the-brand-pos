@@ -985,6 +985,20 @@
       }
     }
 
+    // Role checks are applied to UI actions as a defence-in-depth measure.
+    // Sensitive data writes still require server-side authorization for production security.
+    function employeeHasRole(...allowedRoles) {
+      return !!state.isAuthenticated && !!state.employeeId && allowedRoles.includes(state.employeeRole);
+    }
+
+    function requireEmployeeRole(allowedRoles, actionLabel = 'perform this action') {
+      if (!employeeHasRole(...allowedRoles)) {
+        showToast(`Your ${state.employeeRole || 'employee'} account is not allowed to ${actionLabel}.`, 'error');
+        return false;
+      }
+      return true;
+    }
+
     async function loadEmployeeProfile(user) {
       const client = getSupabaseClient();
       if (!client || !user) throw new Error('Authentication service is unavailable.');
@@ -2486,6 +2500,7 @@
     }
 
     function completeSale() {
+      if (!requireEmployeeRole(['administrator', 'manager', 'cashier'], 'complete sales')) return;
       if (state.cart.length === 0) {
         showToast('Cart is empty. Add items before checking out.', 'error');
         return;
@@ -2607,6 +2622,10 @@
         time: now.time,
         isoDate: now.isoDate,
         cashier: state.username,
+        employeeId: state.employeeId,
+        employeeEmail: state.employeeEmail,
+        employeeRole: state.employeeRole,
+        recordedBy: { id: state.employeeId, name: state.username, email: state.employeeEmail, role: state.employeeRole },
         items: structuredItems,
         totalItemsCount,
         totalAmount: subtotal,
@@ -2729,6 +2748,7 @@
     ];
 
     function openInventoryModal(item = null) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'open inventory editing')) return;
       state.lastScannedCode = '';
       state.editingItem = item;
       state.invImageData = item && item.image ? item.image : '';
@@ -2876,6 +2896,7 @@
     }
 
     function saveInventoryItem(e) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'edit inventory')) return;
       e.preventDefault();
       const name = document.getElementById('inv-name').value.trim();
       const sku = document.getElementById('inv-sku').value.trim().toUpperCase();
@@ -2953,6 +2974,7 @@
     }
 
     function deleteInventoryItem(id) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'delete inventory items')) return;
       state.inventory = state.inventory.filter(i => i.id !== id);
       saveData();
       render();
@@ -2960,6 +2982,7 @@
     }
 
     function editInventoryItemById(id) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'edit inventory items')) return;
       const found = state.inventory.find(i => i.id === id) || null;
       openInventoryModal(found);
     }
