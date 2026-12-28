@@ -457,6 +457,10 @@
       customerContactPhone: '',
       customerContactConsent: false,
       customerContactError: '',
+      smsCampaignMessage: '',
+      smsCampaignSending: false,
+      smsCampaignResult: '',
+      smsCampaignError: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
       passwordRecoveryActive: false,
@@ -6379,6 +6383,53 @@
       render();
     }
 
+    function smsMessageEstimate(message) {
+      const gsmBasic = /^[\x00-\x7F]*$/.test(message) && !/[\^{}\\[~]|€/.test(message);
+      const length = Array.from(message || '').length;
+      if (!length) return { segments: 0, encoding: '—' };
+      if (gsmBasic) return { segments: length <= 160 ? 1 : Math.ceil(length / 153), encoding: 'GSM-7' };
+      return { segments: length <= 70 ? 1 : Math.ceil(length / 67), encoding: 'Unicode' };
+    }
+
+    async function sendSmsCampaign() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'send promotional SMS campaigns')) return;
+      if (state.smsCampaignSending) return;
+      const message = String(document.getElementById('sms-campaign-message')?.value || state.smsCampaignMessage || '').trim();
+      const recipients = (state.loyaltyCustomers || []).filter(c => c && c.smsMarketingConsent === true && normalizeKenyanPhone(c.phone));
+      const uniqueRecipients = Array.from(new Map(recipients.map(c => [normalizeKenyanPhone(c.phone), c])).values());
+      if (!message) { showToast('Write your promotional message first.', 'error'); return; }
+      if (!uniqueRecipients.length) { showToast('There are no customers who have opted in to promotional SMS.', 'error'); return; }
+      if (message.length > 1000) { showToast('Keep the message below 1,000 characters.', 'error'); return; }
+      const estimate = smsMessageEstimate(message);
+      const estimatedCredits = uniqueRecipients.length * estimate.segments;
+      const approved = confirm(`Send this campaign to ALL ${uniqueRecipients.length} opted-in customers?\n\nEstimated SMS credits: ${estimatedCredits}\nEncoding: ${estimate.encoding}\nMessage:\n${message}\n\nOnly customers marked as opted in will be included.`);
+      if (!approved) return;
+      state.smsCampaignSending = true;
+      state.smsCampaignError = '';
+      state.smsCampaignResult = '';
+      render();
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('advanta-sms', {
+          body: {
+            action: 'send_campaign',
+            message,
+            recipients: uniqueRecipients.map(c => ({ phone: normalizeKenyanPhone(c.phone), consent: c.smsMarketingConsent === true }))
+          }
+        });
+        if (error) throw new Error(error.message || 'Could not contact the SMS service.');
+        if (!data || data.success !== true) throw new Error(data?.error || 'The SMS provider did not confirm the campaign.');
+        state.smsCampaignResult = `Campaign request completed. Accepted: ${Number(data.accepted || 0)}; failed: ${Number(data.failed || 0)}.`;
+        state.smsCampaignMessage = '';
+        showToast('Campaign request sent to Advanta. Check the results below.');
+      } catch (err) {
+        state.smsCampaignError = err?.message || 'The campaign could not be sent.';
+      }
+      state.smsCampaignSending = false;
+      render();
+    }
+
     function renderSmsMarketingView() {
       const balance = state.smsBalance === null ? '—' : state.smsBalance;
       const contacts = (state.loyaltyCustomers || []).slice().sort((a, b) =>
@@ -6414,6 +6465,20 @@
             ${state.smsBalanceError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">${employeeAdminEscape(state.smsBalanceError)}</div>` : ''}
             ${state.smsBalance === null && !state.smsBalanceLoading && !state.smsBalanceError ? '<p class="text-sm text-slate-500">Your SMS balance has not been checked yet. Select Refresh balance to retrieve it securely.</p>' : ''}
           </div>
+
+          <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div><h3 class="text-lg font-extrabold text-slate-900">Promotional SMS Campaign</h3><p class="text-sm text-slate-500 mt-1">One campaign to every customer who has explicitly opted in.</p></div>
+              <div class="text-right"><div class="text-2xl font-extrabold text-green-700">${optedIn}</div><div class="text-xs text-slate-500">Subscribed recipients</div></div>
+            </div>
+            <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">Only customers marked <strong>Opted in</strong> in the Contact Book are included. Review the recipient count and message before confirming. Never send promotions to customers who have not agreed or who have opted out.</div>
+            <label for="sms-campaign-message" class="block text-sm font-bold text-slate-700">Campaign message</label>
+            <textarea id="sms-campaign-message" maxlength="1000" rows="5" oninput="state.smsCampaignMessage=this.value; const c=document.getElementById('sms-campaign-count'); if(c)c.textContent=this.value.length+' / 1000 characters'; const e=smsMessageEstimate(this.value); const x=document.getElementById('sms-campaign-estimate'); if(x)x.textContent=e.segments+' SMS segment(s) per recipient · '+(e.encoding==='—'?'':e.encoding);" placeholder="Example: Enjoy special offers at The Brand Cyber & Stationery this week. Visit us today! Contact our shop if you no longer wish to receive promotional messages." class="w-full px-3 py-3 rounded-xl border border-slate-300 text-sm">${employeeAdminEscape(state.smsCampaignMessage)}</textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500"><span id="sms-campaign-count">${state.smsCampaignMessage.length} / 1000 characters</span><span id="sms-campaign-estimate">${smsMessageEstimate(state.smsCampaignMessage).segments} SMS segment(s) per recipient · ${smsMessageEstimate(state.smsCampaignMessage).encoding}</span></div>
+            <div class="flex flex-wrap items-center justify-between gap-3"><p class="text-xs text-slate-500">Sending is restricted to Administrator and Manager accounts. Your message is not sent until you press the button and confirm.</p><button type="button" onclick="sendSmsCampaign()" ${state.smsCampaignSending || optedIn===0 ? 'disabled' : ''} class="px-5 py-3 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 disabled:opacity-50 text-white text-sm font-extrabold">${state.smsCampaignSending ? 'Sending campaign…' : `Send to all ${optedIn} opted-in customers`}</button></div>
+            ${state.smsCampaignError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">${employeeAdminEscape(state.smsCampaignError)}</div>` : ''}
+            ${state.smsCampaignResult ? `<div class="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-sm font-semibold">${employeeAdminEscape(state.smsCampaignResult)}</div>` : ''}
+          </section>
 
           <div class="bg-blue-50 border border-blue-100 rounded-2xl p-4 sm:p-5">
             <h3 class="font-extrabold text-blue-900">SMS connection</h3>
