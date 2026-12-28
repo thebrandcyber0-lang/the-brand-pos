@@ -369,7 +369,7 @@
       try {
         const saved = JSON.parse(sessionStorage.getItem(SESSION_VIEW_KEY) || 'null');
         if (!saved) return;
-        const allowedTabs = ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings'];
+        const allowedTabs = ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'sms-marketing'];
         if (allowedTabs.includes(saved.activeTab)) state.activeTab = saved.activeTab;
         if (typeof saved.reportFromDate === 'string') state.reportFromDate = saved.reportFromDate;
         if (typeof saved.reportToDate === 'string') state.reportToDate = saved.reportToDate;
@@ -448,6 +448,10 @@
       employeeAdminLoading: false,
       employeeAdminLoaded: false,
       employeeAdminError: '',
+      smsBalance: null,
+      smsBalanceLoading: false,
+      smsBalanceError: '',
+      smsBalanceLoadedAt: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
       passwordRecoveryActive: false,
@@ -1162,6 +1166,7 @@
       state.mobileNavOpen = false;
       persistViewState();
       render();
+      if (tabId === 'sms-marketing') loadSmsBalance();
       // Refresh shared cloud data whenever ANY sidebar section is selected.
       // This also runs when the user clicks the tab that is already open.
       if (navigator.onLine && typeof pullSyncFromCloud === 'function') {
@@ -4125,11 +4130,12 @@
         { id: 'documents', label: 'Documents', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>` },
         { id: 'settings', label: 'Settings', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>` },
         { id: 'employees', label: 'Employees', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m16-10a4 4 0 10-8 0 4 4 0 008 0zm4 10v-2a4 4 0 00-3-3.87"/><circle cx="9" cy="7" r="4"/>` },
+        { id: 'sms-marketing', label: 'SMS Marketing', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/>` },
       ];
 
       const roleTabs = {
-        administrator: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'employees'],
-        manager: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents'],
+        administrator: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'employees', 'sms-marketing'],
+        manager: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'sms-marketing'],
         cashier: ['checkout']
       };
       const allowedTabs = roleTabs[state.employeeRole] || [];
@@ -6345,6 +6351,64 @@
       } catch (err) { showToast(err.message || 'Could not send password-reset email.', 'error'); }
     }
 
+    async function loadSmsBalance() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'check the SMS balance')) return;
+      if (state.smsBalanceLoading) return;
+      state.smsBalanceLoading = true;
+      state.smsBalanceError = '';
+      render();
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('advanta-sms', { body: {} });
+        if (error) throw new Error(error.message || 'Could not contact the SMS service.');
+        if (!data || data.success !== true) throw new Error(data?.error || 'The SMS provider did not return a balance.');
+        const credit = data.balance?.credit;
+        if (credit === undefined || credit === null || credit === '') throw new Error('The SMS provider returned an unreadable balance.');
+        state.smsBalance = String(credit);
+        state.smsBalanceLoadedAt = new Date().toLocaleString();
+      } catch (err) {
+        state.smsBalanceError = err?.message || 'Could not retrieve the SMS balance.';
+      }
+      state.smsBalanceLoading = false;
+      render();
+    }
+
+    function renderSmsMarketingView() {
+      const balance = state.smsBalance === null ? '—' : state.smsBalance;
+      return `
+        <div class="max-w-5xl space-y-6">
+          <div>
+            <h2 class="text-2xl font-extrabold text-slate-900">SMS Marketing</h2>
+            <p class="text-sm text-slate-500 mt-1">Manage promotional messaging for The Brand Cyber &amp; Stationery.</p>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p class="text-sm font-bold text-slate-500">Advanta SMS balance</p>
+                <div class="flex items-baseline gap-2 mt-2">
+                  <span class="text-4xl sm:text-5xl font-extrabold tracking-tight text-brandBlue-800 tabular-nums">${balance}</span>
+                  <span class="text-sm font-semibold text-slate-500">credits</span>
+                </div>
+                <p class="text-xs text-slate-500 mt-2">${state.smsBalanceLoadedAt ? `Last checked: ${state.smsBalanceLoadedAt}` : 'Check your live provider balance.'}</p>
+              </div>
+              <button type="button" onclick="loadSmsBalance()" ${state.smsBalanceLoading ? 'disabled' : ''} class="px-5 py-3 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 disabled:opacity-60 text-white text-sm font-extrabold shadow-sm cursor-pointer">
+                ${state.smsBalanceLoading ? 'Checking…' : 'Refresh balance'}
+              </button>
+            </div>
+            ${state.smsBalanceError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">${employeeAdminEscape(state.smsBalanceError)}</div>` : ''}
+            ${state.smsBalance === null && !state.smsBalanceLoading && !state.smsBalanceError ? '<p class="text-sm text-slate-500">Your SMS balance has not been checked yet. Select Refresh balance to retrieve it securely.</p>' : ''}
+          </div>
+
+          <div class="bg-blue-50 border border-blue-100 rounded-2xl p-4 sm:p-5">
+            <h3 class="font-extrabold text-blue-900">SMS connection</h3>
+            <p class="text-sm text-blue-800 mt-1">Connected to Advanta SMS through a secure Supabase function. Your provider credentials remain stored in Supabase Secrets and are not displayed in the POS.</p>
+            <p class="text-xs text-blue-700 mt-2">Sender ID currently configured: JuaCom</p>
+          </div>
+        </div>`;
+    }
+
     function renderEmployeesView() {
       const rows = state.employeeAdminRows || [];
       return `
@@ -6672,6 +6736,7 @@
         case 'documents': activeContent = renderDocumentsView(); break;
         case 'settings': activeContent = renderSettingsView(); break;
         case 'employees': activeContent = renderEmployeesView(); if (!state.employeeAdminLoading && !state.employeeAdminLoaded && !state.employeeAdminError) loadEmployeeAdminRows(); break;
+        case 'sms-marketing': activeContent = renderSmsMarketingView(); break;
         default: activeContent = renderCheckoutView();
       }
 
