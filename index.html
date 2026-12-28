@@ -465,6 +465,11 @@
       smsCampaignHistoryLoading: false,
       smsCampaignHistoryLoaded: false,
       smsCampaignHistoryError: '',
+      smsMondaySchedule: { message: '', enabled: false, updatedAt: '', loaded: false },
+      smsMondayScheduleLoading: false,
+      smsMondayScheduleSaving: false,
+      smsMondayScheduleError: '',
+      smsMondayScheduleResult: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
       passwordRecoveryActive: false,
@@ -6463,6 +6468,87 @@
       render();
     }
 
+    async function loadMondayCampaignSchedule() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'manage the Monday SMS campaign')) return;
+      if (state.smsMondayScheduleLoading) return;
+      state.smsMondayScheduleLoading = true;
+      state.smsMondayScheduleError = '';
+      render();
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('sms-campaign-schedule', {
+          body: { action: 'get' }
+        });
+        if (error) throw new Error(error.message || 'Could not load the Monday campaign.');
+        if (!data || data.success !== true) throw new Error(data?.error || 'Could not read the Monday campaign schedule.');
+        state.smsMondaySchedule = {
+          message: String(data.message || ''),
+          enabled: data.enabled === true,
+          updatedAt: data.updatedAt || data.updated_at || '',
+          loaded: true
+        };
+        state.smsMondayScheduleResult = 'Monday campaign schedule loaded.';
+      } catch (err) {
+        state.smsMondayScheduleError = err?.message || 'Could not load the Monday campaign schedule.';
+      }
+      state.smsMondayScheduleLoading = false;
+      render();
+    }
+
+    async function saveMondayCampaignSchedule() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'save the Monday SMS campaign')) return;
+      if (state.smsMondayScheduleSaving) return;
+      const message = String(document.getElementById('sms-monday-campaign-message')?.value || '').trim();
+      if (!message) { showToast('Enter a Monday promotional message first.', 'error'); return; }
+      if (message.length > 1000) { showToast('Keep the message below 1,000 characters.', 'error'); return; }
+      if (!confirm('Save and ENABLE this message for automatic SMS sending every Monday at approximately 7:00 PM Kenya time? This does not send SMS now.')) return;
+      state.smsMondayScheduleSaving = true;
+      state.smsMondayScheduleError = '';
+      state.smsMondayScheduleResult = '';
+      render();
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('sms-campaign-schedule', {
+          body: { action: 'save', message, enabled: true }
+        });
+        if (error) throw new Error(error.message || 'Could not save the Monday campaign.');
+        if (!data || data.success !== true) throw new Error(data?.error || 'The Monday campaign was not saved.');
+        state.smsMondaySchedule = { message, enabled: true, updatedAt: new Date().toISOString(), loaded: true };
+        state.smsMondayScheduleResult = 'Saved and enabled. It is scheduled for Mondays at approximately 7:00 PM Kenya time. No SMS was sent now.';
+      } catch (err) {
+        state.smsMondayScheduleError = err?.message || 'Could not save the Monday campaign.';
+      }
+      state.smsMondayScheduleSaving = false;
+      render();
+    }
+
+    async function disableMondayCampaignSchedule() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'disable the Monday SMS campaign')) return;
+      if (state.smsMondayScheduleSaving) return;
+      if (!confirm('Disable the automatic Monday promotional SMS? No future Monday campaign will be sent while it is disabled.')) return;
+      state.smsMondayScheduleSaving = true;
+      state.smsMondayScheduleError = '';
+      state.smsMondayScheduleResult = '';
+      render();
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('sms-campaign-schedule', {
+          body: { action: 'save', message: '', enabled: false }
+        });
+        if (error) throw new Error(error.message || 'Could not disable the Monday campaign.');
+        if (!data || data.success !== true) throw new Error(data?.error || 'The Monday campaign was not disabled.');
+        state.smsMondaySchedule = { message: '', enabled: false, updatedAt: new Date().toISOString(), loaded: true };
+        state.smsMondayScheduleResult = 'Automatic Monday campaign disabled. No SMS was sent.';
+      } catch (err) {
+        state.smsMondayScheduleError = err?.message || 'Could not disable the Monday campaign.';
+      }
+      state.smsMondayScheduleSaving = false;
+      render();
+    }
+
     function renderSmsMarketingView() {
       const balance = state.smsBalance === null ? '—' : state.smsBalance;
       const contacts = (state.loyaltyCustomers || []).slice().sort((a, b) =>
@@ -6480,6 +6566,26 @@
             <h2 class="text-2xl font-extrabold text-slate-900">SMS Marketing</h2>
             <p class="text-sm text-slate-500 mt-1">Manage promotional messaging for The Brand Cyber &amp; Stationery.</p>
           </div>
+
+          <section class="bg-white rounded-2xl border border-blue-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="text-lg font-extrabold text-slate-900">Automatic Monday Promotional SMS</h3>
+                <p class="text-sm text-slate-500 mt-1">Save one message to send automatically every Monday at approximately 7:00 PM Kenya time.</p>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-extrabold ${state.smsMondaySchedule.enabled ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-600'}">${state.smsMondaySchedule.enabled ? 'Enabled' : 'Disabled / not loaded'}</span>
+            </div>
+            <p class="text-sm text-slate-600">Only customers who have opted in to promotional SMS are eligible. Saving or replacing the message does not send anything immediately.</p>
+            <label for="sms-monday-campaign-message" class="block text-sm font-bold text-slate-700">Monday campaign message</label>
+            <textarea id="sms-monday-campaign-message" maxlength="1000" rows="4" placeholder="Write the promotional message to be sent every Monday…" class="w-full px-3 py-3 rounded-xl border border-slate-300 text-sm">${employeeAdminEscape(state.smsMondaySchedule.message)}</textarea>
+            <div class="flex flex-wrap gap-3">
+              <button type="button" onclick="loadMondayCampaignSchedule()" ${state.smsMondayScheduleLoading || state.smsMondayScheduleSaving ? 'disabled' : ''} class="px-4 py-3 rounded-xl border border-slate-300 text-slate-700 text-sm font-bold disabled:opacity-50">${state.smsMondayScheduleLoading ? 'Loading…' : 'Load saved schedule'}</button>
+              <button type="button" onclick="saveMondayCampaignSchedule()" ${state.smsMondayScheduleSaving ? 'disabled' : ''} class="px-5 py-3 rounded-xl bg-brandBlue-700 hover:bg-brandBlue-800 text-white text-sm font-extrabold disabled:opacity-50">${state.smsMondayScheduleSaving ? 'Saving…' : 'Save and enable Monday SMS'}</button>
+              <button type="button" onclick="disableMondayCampaignSchedule()" ${state.smsMondayScheduleSaving || !state.smsMondaySchedule.enabled ? 'disabled' : ''} class="px-4 py-3 rounded-xl border border-red-300 text-red-700 text-sm font-bold disabled:opacity-50">Disable automatic SMS</button>
+            </div>
+            ${state.smsMondayScheduleError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">${employeeAdminEscape(state.smsMondayScheduleError)}</div>` : ''}
+            ${state.smsMondayScheduleResult ? `<div class="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-sm font-semibold">${employeeAdminEscape(state.smsMondayScheduleResult)}</div>` : ''}
+          </section>
 
           <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
