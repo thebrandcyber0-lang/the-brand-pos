@@ -465,11 +465,17 @@
       smsCampaignHistoryLoading: false,
       smsCampaignHistoryLoaded: false,
       smsCampaignHistoryError: '',
-      smsMondaySchedule: { message: '', enabled: false, updatedAt: '', loaded: false },
-      smsMondayScheduleLoading: false,
-      smsMondayScheduleSaving: false,
-      smsMondayScheduleError: '',
-      smsMondayScheduleResult: '',
+      cashierShift: null,
+      cashierShiftTotals: { cash: 0, mpesa: 0, credit: 0, total: 0 },
+      cashierShiftLoading: false,
+      cashierShiftLoaded: false,
+      cashierShiftError: '',
+      cashierShiftHistory: [],
+      cashierShiftHistoryLoading: false,
+      cashierShiftHistoryLoaded: false,
+      cashierShiftOpeningFloat: '',
+      cashierShiftActualCash: '',
+      cashierShiftNotes: '',
       showLoginPassword: false,
       forgotPasswordModalOpen: false,
       passwordRecoveryActive: false,
@@ -2540,8 +2546,9 @@
       showToast(`${points} points deducted (KES ${(points * 0.5).toFixed(2)} value).`);
     }
 
-    function completeSale() {
+    async function completeSale() {
       if (!requireEmployeeRole(['administrator', 'manager', 'cashier'], 'complete sales')) return;
+      if (!(await ensureOpenCashierShift())) return;
       if (state.cart.length === 0) {
         showToast('Cart is empty. Add items before checking out.', 'error');
         return;
@@ -2767,6 +2774,178 @@
       showToast((state.paymentMethod === 'Debt' || (useMixedLoyalty && effectivePaymentMethod === 'Debt'))
         ? `Credit sale added to Debt Management for ${resolvedName}!`
         : 'Sale recorded successfully!');
+    }
+
+    // =========================================================================
+    // CASHIER SHIFT MANAGEMENT
+    // =========================================================================
+    function cashierShiftCall(body) {
+      const client = getSupabaseClient();
+      if (!client) return Promise.reject(new Error('Supabase is not configured.'));
+      return client.functions.invoke('pos-cashier-shifts', { body }).then(({ data, error }) => {
+        if (error) throw new Error(error.message || 'Shift request failed.');
+        if (!data || data.error || data.ok === false) throw new Error(data?.error || data?.message || 'Shift request failed.');
+        return data;
+      });
+    }
+
+    function shiftMoney(value) {
+      return `KES ${formatKES(Number(value) || 0)}`;
+    }
+
+    async function ensureOpenCashierShift() {
+      if (!requireEmployeeRole(['administrator', 'manager', 'cashier'], 'complete sales')) return false;
+      if (!navigator.onLine) {
+        showToast('Internet connection is required to verify your open shift before a sale.', 'error');
+        return false;
+      }
+      try {
+        if (hasPendingCloudChanges()) {
+          const synced = await pushSyncToCloud(false);
+          if (!synced) throw new Error('Pending POS sales could not be synced. Reconnect or retry before viewing accurate shift totals.');
+        }
+        const result = await cashierShiftCall({ action: 'get_current' });
+        state.cashierShift = result.shift || null;
+        state.cashierShiftTotals = result.totals || { cash: 0, mpesa: 0, credit: 0, total: 0 };
+        if (!state.cashierShift || state.cashierShift.status !== 'open') {
+          showToast('Open your cashier shift before completing a sale.', 'error');
+          state.activeTab = 'shifts';
+          render();
+          return false;
+        }
+        return true;
+      } catch (err) {
+        showToast(err.message || 'Could not verify your shift. Sale was not completed.', 'error');
+        return false;
+      }
+    }
+
+    async function loadCashierShift() {
+      if (!requireEmployeeRole(['administrator', 'manager', 'cashier'], 'view cashier shifts')) return;
+      state.cashierShiftLoading = true;
+      state.cashierShiftError = '';
+      render();
+      try {
+        const result = await cashierShiftCall({ action: 'get_current' });
+        state.cashierShift = result.shift || null;
+        state.cashierShiftTotals = result.totals || { cash: 0, mpesa: 0, credit: 0, total: 0 };
+        state.cashierShiftLoaded = true;
+      } catch (err) {
+        state.cashierShiftError = err.message || 'Could not load the current shift.';
+      }
+      state.cashierShiftLoading = false;
+      render();
+    }
+
+    async function openCashierShift() {
+      if (!requireEmployeeRole(['administrator', 'manager', 'cashier'], 'open a cashier shift')) return;
+      const raw = document.getElementById('cashier-shift-opening-float')?.value ?? state.cashierShiftOpeningFloat;
+      const amount = Number(raw);
+      if (!Number.isFinite(amount) || amount < 0) {
+        showToast('Enter a valid opening cash float (zero or more).', 'error');
+        return;
+      }
+      state.cashierShiftLoading = true; state.cashierShiftError = ''; render();
+      try {
+        const result = await cashierShiftCall({ action: 'open', opening_float: amount });
+        state.cashierShift = result.shift || null;
+        state.cashierShiftLoaded = true;
+        state.cashierShiftOpeningFloat = '';
+        state.cashierShiftActualCash = '';
+        state.cashierShiftTotals = { cash: 0, mpesa: 0, credit: 0, total: 0 };
+        showToast('Shift opened successfully.');
+      } catch (err) {
+        state.cashierShiftError = err.message || 'Could not open the shift.';
+      }
+      state.cashierShiftLoading = false; render();
+    }
+
+    async function closeCashierShift() {
+      if (!requireEmployeeRole(['administrator', 'manager', 'cashier'], 'close a cashier shift')) return;
+      const raw = document.getElementById('cashier-shift-actual-cash')?.value ?? state.cashierShiftActualCash;
+      const amount = Number(raw);
+      if (!Number.isFinite(amount) || amount < 0) {
+        showToast('Enter the actual cash counted (zero or more).', 'error');
+        return;
+      }
+      if (!confirm('Close this shift now? You will not be able to record more sales under this shift.')) return;
+      state.cashierShiftLoading = true; state.cashierShiftError = ''; render();
+      try {
+        if (hasPendingCloudChanges()) {
+          const synced = await pushSyncToCloud(false);
+          if (!synced) throw new Error('Pending POS sales could not be synced. The shift was not closed. Reconnect and try again.');
+        }
+        const result = await cashierShiftCall({ action: 'close', actual_cash: amount, closing_notes: state.cashierShiftNotes || '' });
+        state.cashierShift = result.shift || null;
+        state.cashierShiftLoaded = true;
+        state.cashierShiftTotals = result.totals || state.cashierShiftTotals;
+        state.cashierShiftActualCash = '';
+        state.cashierShiftNotes = '';
+        showToast('Shift closed and reconciliation saved.');
+        if (['administrator', 'manager'].includes(state.employeeRole)) await loadCashierShiftHistory();
+      } catch (err) {
+        state.cashierShiftError = err.message || 'Could not close the shift.';
+      }
+      state.cashierShiftLoading = false; render();
+    }
+
+    async function loadCashierShiftHistory() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'review cashier shift reports')) return;
+      state.cashierShiftHistoryLoading = true; state.cashierShiftHistoryLoaded = false; render();
+      try {
+        const result = await cashierShiftCall({ action: 'history' });
+        state.cashierShiftHistory = Array.isArray(result.shifts) ? result.shifts : [];
+        state.cashierShiftHistoryLoaded = true;
+      } catch (err) {
+        state.cashierShiftError = err.message || 'Could not load shift history.';
+      }
+      state.cashierShiftHistoryLoading = false; render();
+    }
+
+    function renderCashierShiftsView() {
+      const shift = state.cashierShift;
+      const totals = state.cashierShiftTotals || {};
+      const historyAllowed = ['administrator', 'manager'].includes(state.employeeRole);
+      const fmtDate = value => value ? new Date(value).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' }) : '—';
+      return `
+        <div class="max-w-6xl mx-auto space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 class="text-2xl font-extrabold text-slate-900">Cashier Shifts & Reconciliation</h2><p class="text-xs text-slate-500 mt-1">Open a shift, record the opening float, and reconcile cash when closing.</p></div>
+            <button onclick="loadCashierShift()" class="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">Refresh shift</button>
+          </div>
+          ${state.cashierShiftError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">${employeeAdminEscape(state.cashierShiftError)}</div>` : ''}
+          ${state.cashierShiftLoading ? '<div class="p-4 bg-white rounded-xl border text-sm text-slate-500">Loading shift information…</div>' : ''}
+          ${shift && shift.status === 'open' ? `
+            <div class="bg-white rounded-2xl border border-emerald-200 p-5 space-y-4">
+              <div class="flex flex-wrap justify-between gap-2"><div><span class="text-xs font-bold text-emerald-700">SHIFT OPEN</span><h3 class="text-lg font-extrabold text-slate-900">${employeeAdminEscape(shift.employee_name || state.username)}</h3><p class="text-xs text-slate-500">Opened: ${fmtDate(shift.opened_at)}</p></div><span class="text-xs font-bold text-slate-500">Opening float: ${shiftMoney(shift.opening_float)}</span></div>
+              <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div class="p-3 bg-slate-50 rounded-xl"><p class="text-[11px] text-slate-500">Cash sales</p><p class="font-extrabold">${shiftMoney(totals.cash)}</p></div>
+                <div class="p-3 bg-slate-50 rounded-xl"><p class="text-[11px] text-slate-500">M-Pesa sales</p><p class="font-extrabold">${shiftMoney(totals.mpesa)}</p></div>
+                <div class="p-3 bg-slate-50 rounded-xl"><p class="text-[11px] text-slate-500">Credit sales</p><p class="font-extrabold">${shiftMoney(totals.credit)}</p></div>
+                <div class="p-3 bg-slate-50 rounded-xl"><p class="text-[11px] text-slate-500">Total sales</p><p class="font-extrabold">${shiftMoney(totals.total)}</p></div>
+              </div>
+              <div class="p-3 rounded-xl bg-blue-50 border border-blue-100 text-sm"><span class="text-slate-600">Expected cash in drawer:</span> <strong>${shiftMoney(Number(shift.opening_float || 0) + Number(totals.cash || 0))}</strong><p class="text-[11px] text-slate-500 mt-1">Opening float + cash sales. M-Pesa and credit sales are excluded.</p></div>
+              <div class="grid md:grid-cols-2 gap-3">
+                <label class="text-xs font-bold text-slate-700">Actual cash counted (KES)<input id="cashier-shift-actual-cash" type="number" min="0" step="0.01" value="${employeeAdminEscape(state.cashierShiftActualCash)}" oninput="state.cashierShiftActualCash=this.value" class="mt-1 w-full p-3 rounded-xl border border-slate-300 text-sm" placeholder="Enter cash counted"></label>
+                <label class="text-xs font-bold text-slate-700">Closing notes (optional)<input type="text" value="${employeeAdminEscape(state.cashierShiftNotes)}" oninput="state.cashierShiftNotes=this.value" class="mt-1 w-full p-3 rounded-xl border border-slate-300 text-sm" placeholder="Explain any difference"></label>
+              </div>
+              <button onclick="closeCashierShift()" ${state.cashierShiftLoading ? 'disabled' : ''} class="px-5 py-3 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 text-white text-sm font-extrabold disabled:opacity-50">Close shift & reconcile</button>
+            </div>
+          ` : !state.cashierShiftLoading ? `
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <div><span class="text-xs font-bold text-slate-500">NO OPEN SHIFT</span><h3 class="text-lg font-extrabold text-slate-900 mt-1">Start your shift</h3><p class="text-xs text-slate-500 mt-1">Count the cash already in the drawer before starting sales.</p></div>
+              <label class="block max-w-sm text-xs font-bold text-slate-700">Opening cash float (KES)<input id="cashier-shift-opening-float" type="number" min="0" step="0.01" value="${employeeAdminEscape(state.cashierShiftOpeningFloat)}" oninput="state.cashierShiftOpeningFloat=this.value" class="mt-1 w-full p-3 rounded-xl border border-slate-300 text-sm" placeholder="e.g. 2000"></label>
+              <button onclick="openCashierShift()" ${state.cashierShiftLoading ? 'disabled' : ''} class="px-5 py-3 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-sm font-extrabold disabled:opacity-50">Open shift</button>
+            </div>
+          ` : ''}
+          ${historyAllowed ? `
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+              <div class="flex flex-wrap justify-between items-center gap-2"><div><h3 class="font-extrabold text-slate-900">Shift review</h3><p class="text-xs text-slate-500">Manager and administrator view · latest 100 shifts</p></div><button onclick="loadCashierShiftHistory()" class="px-3 py-2 rounded-lg border text-xs font-bold">Load history</button></div>
+              ${state.cashierShiftHistoryLoading ? '<p class="text-sm text-slate-500">Loading history…</p>' : state.cashierShiftHistoryLoaded ? (state.cashierShiftHistory.length ? `<div class="overflow-x-auto"><table class="w-full text-xs text-left"><thead><tr class="border-b text-slate-500"><th class="p-2">Cashier</th><th class="p-2">Opened</th><th class="p-2">Closed</th><th class="p-2">Cash sales</th><th class="p-2">M-Pesa</th><th class="p-2">Credit</th><th class="p-2">Expected cash</th><th class="p-2">Actual cash</th><th class="p-2">Difference</th></tr></thead><tbody>${state.cashierShiftHistory.map(row => `<tr class="border-b"><td class="p-2 font-bold">${employeeAdminEscape(row.employee_name)}</td><td class="p-2">${fmtDate(row.opened_at)}</td><td class="p-2">${fmtDate(row.closed_at)}</td><td class="p-2">${shiftMoney(row.cash_sales)}</td><td class="p-2">${shiftMoney(row.mpesa_sales)}</td><td class="p-2">${shiftMoney(row.credit_sales)}</td><td class="p-2">${shiftMoney(row.expected_cash)}</td><td class="p-2">${shiftMoney(row.actual_cash)}</td><td class="p-2 font-extrabold ${(Number(row.cash_variance)||0)<0?'text-red-600':(Number(row.cash_variance)||0)>0?'text-emerald-700':'text-slate-700'}">${shiftMoney(row.cash_variance)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="text-sm text-slate-500">No shift records yet.</p>') : '<p class="text-sm text-slate-500">Select “Load history” to review cashier shifts.</p>'}
+            </div>
+          ` : ''}
+        </div>
+      `;
     }
 
     // =========================================================================
@@ -4139,6 +4318,7 @@
 
     function renderSidebar() {
       const navItems = [
+        { id: 'shifts', label: 'Cashier shifts', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"/>` },
         { id: 'checkout', label: 'Checkout', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/>` },
         { id: 'inventory', label: 'Inventory', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>` },
         { id: 'debts', label: 'Debts', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/>` },
@@ -4152,9 +4332,9 @@
       ];
 
       const roleTabs = {
-        administrator: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'employees', 'sms-marketing'],
-        manager: ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'sms-marketing'],
-        cashier: ['checkout']
+        administrator: ['checkout', 'shifts', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'employees', 'sms-marketing'],
+        manager: ['checkout', 'shifts', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'sms-marketing'],
+        cashier: ['checkout', 'shifts']
       };
       const allowedTabs = roleTabs[state.employeeRole] || [];
       const visibleNavItems = navItems.filter(item => allowedTabs.includes(item.id));
@@ -6468,87 +6648,6 @@
       render();
     }
 
-    async function loadMondayCampaignSchedule() {
-      if (!requireEmployeeRole(['administrator', 'manager'], 'manage the Monday SMS campaign')) return;
-      if (state.smsMondayScheduleLoading) return;
-      state.smsMondayScheduleLoading = true;
-      state.smsMondayScheduleError = '';
-      render();
-      try {
-        const client = getSupabaseClient();
-        if (!client) throw new Error('Supabase is not configured.');
-        const { data, error } = await client.functions.invoke('sms-campaign-schedule', {
-          body: { action: 'get' }
-        });
-        if (error) throw new Error(error.message || 'Could not load the Monday campaign.');
-        if (!data || data.success !== true) throw new Error(data?.error || 'Could not read the Monday campaign schedule.');
-        state.smsMondaySchedule = {
-          message: String(data.message || ''),
-          enabled: data.enabled === true,
-          updatedAt: data.updatedAt || data.updated_at || '',
-          loaded: true
-        };
-        state.smsMondayScheduleResult = 'Monday campaign schedule loaded.';
-      } catch (err) {
-        state.smsMondayScheduleError = err?.message || 'Could not load the Monday campaign schedule.';
-      }
-      state.smsMondayScheduleLoading = false;
-      render();
-    }
-
-    async function saveMondayCampaignSchedule() {
-      if (!requireEmployeeRole(['administrator', 'manager'], 'save the Monday SMS campaign')) return;
-      if (state.smsMondayScheduleSaving) return;
-      const message = String(document.getElementById('sms-monday-campaign-message')?.value || '').trim();
-      if (!message) { showToast('Enter a Monday promotional message first.', 'error'); return; }
-      if (message.length > 1000) { showToast('Keep the message below 1,000 characters.', 'error'); return; }
-      if (!confirm('Save and ENABLE this message for automatic SMS sending every Monday at approximately 7:00 PM Kenya time? This does not send SMS now.')) return;
-      state.smsMondayScheduleSaving = true;
-      state.smsMondayScheduleError = '';
-      state.smsMondayScheduleResult = '';
-      render();
-      try {
-        const client = getSupabaseClient();
-        if (!client) throw new Error('Supabase is not configured.');
-        const { data, error } = await client.functions.invoke('sms-campaign-schedule', {
-          body: { action: 'save', message, enabled: true }
-        });
-        if (error) throw new Error(error.message || 'Could not save the Monday campaign.');
-        if (!data || data.success !== true) throw new Error(data?.error || 'The Monday campaign was not saved.');
-        state.smsMondaySchedule = { message, enabled: true, updatedAt: new Date().toISOString(), loaded: true };
-        state.smsMondayScheduleResult = 'Saved and enabled. It is scheduled for Mondays at approximately 7:00 PM Kenya time. No SMS was sent now.';
-      } catch (err) {
-        state.smsMondayScheduleError = err?.message || 'Could not save the Monday campaign.';
-      }
-      state.smsMondayScheduleSaving = false;
-      render();
-    }
-
-    async function disableMondayCampaignSchedule() {
-      if (!requireEmployeeRole(['administrator', 'manager'], 'disable the Monday SMS campaign')) return;
-      if (state.smsMondayScheduleSaving) return;
-      if (!confirm('Disable the automatic Monday promotional SMS? No future Monday campaign will be sent while it is disabled.')) return;
-      state.smsMondayScheduleSaving = true;
-      state.smsMondayScheduleError = '';
-      state.smsMondayScheduleResult = '';
-      render();
-      try {
-        const client = getSupabaseClient();
-        if (!client) throw new Error('Supabase is not configured.');
-        const { data, error } = await client.functions.invoke('sms-campaign-schedule', {
-          body: { action: 'save', message: '', enabled: false }
-        });
-        if (error) throw new Error(error.message || 'Could not disable the Monday campaign.');
-        if (!data || data.success !== true) throw new Error(data?.error || 'The Monday campaign was not disabled.');
-        state.smsMondaySchedule = { message: '', enabled: false, updatedAt: new Date().toISOString(), loaded: true };
-        state.smsMondayScheduleResult = 'Automatic Monday campaign disabled. No SMS was sent.';
-      } catch (err) {
-        state.smsMondayScheduleError = err?.message || 'Could not disable the Monday campaign.';
-      }
-      state.smsMondayScheduleSaving = false;
-      render();
-    }
-
     function renderSmsMarketingView() {
       const balance = state.smsBalance === null ? '—' : state.smsBalance;
       const contacts = (state.loyaltyCustomers || []).slice().sort((a, b) =>
@@ -6566,26 +6665,6 @@
             <h2 class="text-2xl font-extrabold text-slate-900">SMS Marketing</h2>
             <p class="text-sm text-slate-500 mt-1">Manage promotional messaging for The Brand Cyber &amp; Stationery.</p>
           </div>
-
-          <section class="bg-white rounded-2xl border border-blue-200 p-5 sm:p-6 shadow-xs space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 class="text-lg font-extrabold text-slate-900">Automatic Monday Promotional SMS</h3>
-                <p class="text-sm text-slate-500 mt-1">Save one message to send automatically every Monday at approximately 7:00 PM Kenya time.</p>
-              </div>
-              <span class="px-3 py-1 rounded-full text-xs font-extrabold ${state.smsMondaySchedule.enabled ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-600'}">${state.smsMondaySchedule.enabled ? 'Enabled' : 'Disabled / not loaded'}</span>
-            </div>
-            <p class="text-sm text-slate-600">Only customers who have opted in to promotional SMS are eligible. Saving or replacing the message does not send anything immediately.</p>
-            <label for="sms-monday-campaign-message" class="block text-sm font-bold text-slate-700">Monday campaign message</label>
-            <textarea id="sms-monday-campaign-message" maxlength="1000" rows="4" placeholder="Write the promotional message to be sent every Monday…" class="w-full px-3 py-3 rounded-xl border border-slate-300 text-sm">${employeeAdminEscape(state.smsMondaySchedule.message)}</textarea>
-            <div class="flex flex-wrap gap-3">
-              <button type="button" onclick="loadMondayCampaignSchedule()" ${state.smsMondayScheduleLoading || state.smsMondayScheduleSaving ? 'disabled' : ''} class="px-4 py-3 rounded-xl border border-slate-300 text-slate-700 text-sm font-bold disabled:opacity-50">${state.smsMondayScheduleLoading ? 'Loading…' : 'Load saved schedule'}</button>
-              <button type="button" onclick="saveMondayCampaignSchedule()" ${state.smsMondayScheduleSaving ? 'disabled' : ''} class="px-5 py-3 rounded-xl bg-brandBlue-700 hover:bg-brandBlue-800 text-white text-sm font-extrabold disabled:opacity-50">${state.smsMondayScheduleSaving ? 'Saving…' : 'Save and enable Monday SMS'}</button>
-              <button type="button" onclick="disableMondayCampaignSchedule()" ${state.smsMondayScheduleSaving || !state.smsMondaySchedule.enabled ? 'disabled' : ''} class="px-4 py-3 rounded-xl border border-red-300 text-red-700 text-sm font-bold disabled:opacity-50">Disable automatic SMS</button>
-            </div>
-            ${state.smsMondayScheduleError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">${employeeAdminEscape(state.smsMondayScheduleError)}</div>` : ''}
-            ${state.smsMondayScheduleResult ? `<div class="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-sm font-semibold">${employeeAdminEscape(state.smsMondayScheduleResult)}</div>` : ''}
-          </section>
 
           <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -7066,6 +7145,7 @@
       let activeContent = '';
       switch (state.activeTab) {
         case 'checkout': activeContent = renderCheckoutView(); break;
+        case 'shifts': activeContent = renderCashierShiftsView(); if (!state.cashierShiftLoaded && !state.cashierShiftLoading && !state.cashierShiftError) loadCashierShift(); break;
         case 'inventory': activeContent = renderInventoryView(); break;
         case 'debts': activeContent = renderDebtsView(); break;
         case 'sales': activeContent = renderSalesHistoryView(); break;
