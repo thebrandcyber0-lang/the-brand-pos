@@ -5762,7 +5762,7 @@
 
     function renderSalesHistoryRows(filteredSales) {
       if (!filteredSales.length) {
-        return '<tr><td colspan="6" class="py-10 text-center text-slate-400 text-xs">No sales transactions recorded yet.</td></tr>';
+        return '<tr><td colspan="7" class="py-10 text-center text-slate-400 text-xs">No sales transactions recorded yet.</td></tr>';
       }
       return filteredSales.map(s => {
         const paymentDisplay = getSalePaymentDisplay(s);
@@ -5771,6 +5771,12 @@
           <td class="py-3 px-4 font-mono text-xs font-bold text-brandBlue-700">${s.receiptNo}</td>
           <td class="py-3 px-4 font-mono text-xs text-slate-500">${s.date} ${s.time}</td>
           <td class="py-3 px-4 text-xs text-slate-700">${s.items.map(i => `${i.qty}× ${i.name}`).join(', ')}</td>
+          <td class="py-3 px-4 text-[11px] text-slate-600">
+            <strong>${employeeAdminEscape(s.recordedBy?.name || s.cashier || 'Not recorded')}</strong><br>
+            <span class="font-mono">ID: ${employeeAdminEscape(s.recordedBy?.id || s.employeeId || 'Not available')}</span><br>
+            ${employeeAdminEscape(s.recordedBy?.email || s.employeeEmail || 'Email not recorded')}<br>
+            ${employeeAdminEscape(s.recordedBy?.role || s.employeeRole || 'Role not recorded')}
+          </td>
           <td class="py-3 px-4">
             <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${
               paymentDisplay.cleared || s.paymentMethod === 'M-PESA' ? 'bg-emerald-100 text-emerald-800' :
@@ -5823,6 +5829,7 @@
                     <th class="py-3 px-4">Receipt No.</th>
                     <th class="py-3 px-4">Date & Time</th>
                     <th class="py-3 px-4">Items Sold</th>
+                    <th class="py-3 px-4">Cashier / Employee</th>
                     <th class="py-3 px-4">Payment</th>
                     <th class="py-3 px-4 text-right">Total (KES)</th>
                     <th class="py-3 px-4 text-right">Thermal Receipt</th>
