@@ -2789,6 +2789,17 @@
       });
     }
 
+    function cashierShiftTotalsFrom(result) {
+      const shift = result?.shift || {};
+      const supplied = result?.totals || {};
+      return {
+        cash: Number(supplied.cash ?? shift.cash_sales ?? 0) || 0,
+        mpesa: Number(supplied.mpesa ?? shift.mpesa_sales ?? 0) || 0,
+        credit: Number(supplied.credit ?? shift.credit_sales ?? 0) || 0,
+        total: Number(supplied.total ?? shift.total_sales ?? 0) || 0
+      };
+    }
+
     function shiftMoney(value) {
       return `KES ${formatKES(Number(value) || 0)}`;
     }
@@ -2806,7 +2817,7 @@
         }
         const result = await cashierShiftCall({ action: 'get_current' });
         state.cashierShift = result.shift || null;
-        state.cashierShiftTotals = result.totals || { cash: 0, mpesa: 0, credit: 0, total: 0 };
+        state.cashierShiftTotals = cashierShiftTotalsFrom(result);
         if (!state.cashierShift || state.cashierShift.status !== 'open') {
           showToast('Open your cashier shift before completing a sale.', 'error');
           state.activeTab = 'shifts';
@@ -2828,7 +2839,7 @@
       try {
         const result = await cashierShiftCall({ action: 'get_current' });
         state.cashierShift = result.shift || null;
-        state.cashierShiftTotals = result.totals || { cash: 0, mpesa: 0, credit: 0, total: 0 };
+        state.cashierShiftTotals = cashierShiftTotalsFrom(result);
         state.cashierShiftLoaded = true;
       } catch (err) {
         state.cashierShiftError = err.message || 'Could not load the current shift.';
@@ -2878,7 +2889,7 @@
         const result = await cashierShiftCall({ action: 'close', actual_cash: amount, closing_notes: state.cashierShiftNotes || '' });
         state.cashierShift = result.shift || null;
         state.cashierShiftLoaded = true;
-        state.cashierShiftTotals = result.totals || state.cashierShiftTotals;
+        state.cashierShiftTotals = cashierShiftTotalsFrom(result);
         state.cashierShiftActualCash = '';
         state.cashierShiftNotes = '';
         showToast('Shift closed and reconciliation saved.');
