@@ -466,6 +466,7 @@
       smsCampaignHistoryLoaded: false,
       smsCampaignHistoryError: '',
       cashierShift: null,
+      cashierActiveShifts: [],
       cashierShiftTotals: { cash: 0, mpesa: 0, credit: 0, total: 0 },
       cashierShiftLoading: false,
       cashierShiftLoaded: false,
@@ -2828,6 +2829,7 @@
       try {
         const result = await cashierShiftCall({ action: 'get_current' });
         state.cashierShift = result.shift || null;
+        state.cashierActiveShifts = Array.isArray(result.active_shifts) ? result.active_shifts : [];
         state.cashierShiftTotals = result.totals || { cash: 0, mpesa: 0, credit: 0, total: 0 };
         state.cashierShiftLoaded = true;
       } catch (err) {
@@ -2915,6 +2917,23 @@
           </div>
           ${state.cashierShiftError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">${employeeAdminEscape(state.cashierShiftError)}</div>` : ''}
           ${state.cashierShiftLoading ? '<div class="p-4 bg-white rounded-xl border text-sm text-slate-500">Loading shift information…</div>' : ''}
+          ${historyAllowed && state.cashierShiftLoaded ? `
+            <div class="bg-white rounded-2xl border border-blue-200 p-5 space-y-4">
+              <div><h3 class="font-extrabold text-slate-900">Currently active cashier shifts</h3><p class="text-xs text-slate-500">Administrator and Manager overview · view only</p></div>
+              ${state.cashierActiveShifts.length ? state.cashierActiveShifts.map(active => `
+                <div class="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div class="flex flex-wrap justify-between gap-2"><div><span class="text-xs font-bold text-emerald-700">SHIFT OPEN</span><h4 class="font-extrabold text-slate-900">${employeeAdminEscape(active.employee_name || 'Cashier')}</h4><p class="text-xs text-slate-500">Opened: ${fmtDate(active.opened_at)}</p></div><span class="text-xs font-bold text-slate-600">Opening float: ${shiftMoney(active.opening_float)}</span></div>
+                  <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div class="p-3 bg-slate-50 rounded-lg"><p class="text-[11px] text-slate-500">Cash sales</p><p class="font-extrabold">${shiftMoney(active.cash_sales)}</p></div>
+                    <div class="p-3 bg-slate-50 rounded-lg"><p class="text-[11px] text-slate-500">M-Pesa sales</p><p class="font-extrabold">${shiftMoney(active.mpesa_sales)}</p></div>
+                    <div class="p-3 bg-slate-50 rounded-lg"><p class="text-[11px] text-slate-500">Credit sales</p><p class="font-extrabold">${shiftMoney(active.credit_sales)}</p></div>
+                    <div class="p-3 bg-slate-50 rounded-lg"><p class="text-[11px] text-slate-500">Total sales</p><p class="font-extrabold">${shiftMoney(active.total_sales)}</p></div>
+                  </div>
+                  <div class="p-3 rounded-lg bg-blue-50 border border-blue-100 text-sm"><span class="text-slate-600">Expected cash in drawer:</span> <strong>${shiftMoney(active.expected_cash)}</strong><p class="text-[11px] text-slate-500 mt-1">Opening float + cash sales. M-Pesa and credit sales are excluded.</p></div>
+                </div>
+              `).join('') : '<p class="text-sm text-slate-500">There are currently no open cashier shifts.</p>'}
+            </div>
+          ` : ''}
           ${shift && shift.status === 'open' ? `
             <div class="bg-white rounded-2xl border border-emerald-200 p-5 space-y-4">
               <div class="flex flex-wrap justify-between gap-2"><div><span class="text-xs font-bold text-emerald-700">SHIFT OPEN</span><h3 class="text-lg font-extrabold text-slate-900">${employeeAdminEscape(shift.employee_name || state.username)}</h3><p class="text-xs text-slate-500">Opened: ${fmtDate(shift.opened_at)}</p></div><span class="text-xs font-bold text-slate-500">Opening float: ${shiftMoney(shift.opening_float)}</span></div>
