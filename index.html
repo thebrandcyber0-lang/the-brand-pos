@@ -5781,6 +5781,20 @@
       `;
     }
 
+    function getSaleISODate(sale) {
+      const raw = String(sale?.isoDate || sale?.date || '').trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+      const dmy = raw.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+      if (dmy) return `${dmy[3]}-${String(dmy[2]).padStart(2, '0')}-${String(dmy[1]).padStart(2, '0')}`;
+      return '';
+    }
+
+    function getSaleSortValue(sale) {
+      const date = getSaleISODate(sale);
+      const time = String(sale?.time || '00:00:00').trim();
+      return `${date}T${/^\d{2}:\d{2}(:\d{2})?$/.test(time) ? time : '00:00:00'}`;
+    }
+
     function getFilteredSalesHistory() {
       const q = String(state.salesSearch || '').toLowerCase().trim();
       return state.sales.filter(s =>
@@ -5788,7 +5802,7 @@
         String(s.paymentMethod || '').toLowerCase().includes(q) ||
         String(s.date || '').toLowerCase().includes(q) ||
         (Array.isArray(s.items) && s.items.some(i => String(i.name || '').toLowerCase().includes(q)))
-      );
+      ).slice().sort((a, b) => getSaleSortValue(b).localeCompare(getSaleSortValue(a)));
     }
 
     function getSalePaymentDisplay(sale) {
@@ -5890,7 +5904,7 @@
 
     function renderDailyRecordsView() {
       const selectedDate = state.dailyFilterDate;
-      const daySales = state.sales.filter(s => s.isoDate === selectedDate);
+      const daySales = state.sales.filter(s => getSaleISODate(s) === selectedDate).slice().sort((a, b) => getSaleSortValue(b).localeCompare(getSaleSortValue(a)));
 
       const cashTotal = daySales.filter(s => s.paymentMethod === 'Cash').reduce((sum, s) => sum + s.totalAmount, 0);
       const mpesaTotal = daySales.filter(s => s.paymentMethod === 'M-PESA').reduce((sum, s) => sum + s.totalAmount, 0);
