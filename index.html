@@ -400,8 +400,10 @@
     }
 
     const CLOUD_SYNC = {
-      provider: 'sheets',
-      endpointUrl: 'https://script.google.com/macros/s/AKfycbyVg5yrumnZCPbz_RMEX8-VLy_QQR-G21YvAsJc77oMV5NrnjR5w7dgTYrawkhBVO6-VQ/exec',
+      provider: 'supabase',
+      endpointUrl: 'https://gvkyhvkzknhuuhmhwkaz.supabase.co/functions/v1/pos-data-sync',
+      // Retain the existing Google Apps Script only for administrator-password updates.
+      legacyPasswordEndpointUrl: 'https://script.google.com/macros/s/AKfycbyVg5yrumnZCPbz_RMEX8-VLy_QQR-G21YvAsJc77oMV5NrnjR5w7dgTYrawkhBVO6-VQ/exec',
       storeId: 'brand_cyber_narok',
       isSyncing: false,
       lastSyncedAt: '',
@@ -423,6 +425,23 @@
       if (!window.supabase || SUPABASE_CONFIG.url.includes('YOUR_PROJECT') || SUPABASE_CONFIG.anonKey.includes('YOUR_')) return null;
       supabaseClient = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
       return supabaseClient;
+    }
+
+    // Edge Functions keep JWT verification enabled. Use the signed-in employee's
+    // Supabase access token; never place a service-role key in this browser file.
+    async function getSupabaseSyncHeaders(contentType = '') {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Supabase is not configured.');
+      const { data, error } = await client.auth.getSession();
+      if (error) throw error;
+      const accessToken = data && data.session && data.session.access_token;
+      if (!accessToken) throw new Error('Please sign in before synchronising POS records.');
+      const headers = {
+        apikey: SUPABASE_CONFIG.anonKey,
+        Authorization: `Bearer ${accessToken}`
+      };
+      if (contentType) headers['Content-Type'] = contentType;
+      return headers;
     }
 
     const BUSINESS_INFO = {
@@ -654,7 +673,7 @@
 
     async function pushSyncToCloud(silent = true) {
       if (CLOUD_SYNC.pushPromise) return CLOUD_SYNC.pushPromise;
-      if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
+      if (CLOUD_SYNC.provider !== 'supabase' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
         if (!silent) showToast('Cloud sync is not configured.', 'error');
         return false;
       }
@@ -672,7 +691,7 @@
           const payload = buildSyncPayload();
           const response = await fetch(CLOUD_SYNC.endpointUrl, {
             method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            headers: await getSupabaseSyncHeaders('application/json'),
             body: JSON.stringify({ action: 'save_all', payload })
           });
           const responseText = await response.text();
@@ -735,8 +754,8 @@
       if (!forceAfterConflict && hasPendingCloudChanges()) return;
       if (!forceAfterConflict && Date.now() - CLOUD_SYNC.lastLocalWriteAt < 15000) return;
       if (!forceAfterConflict && isUserEditingForm()) return;
-      if (CLOUD_SYNC.provider !== 'sheets' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
-        if (showNotification && typeof showToast === 'function') showToast('Paste your Apps Script /exec URL into CLOUD_SYNC.endpointUrl first.', 'error');
+      if (CLOUD_SYNC.provider !== 'supabase' || !CLOUD_SYNC.endpointUrl || CLOUD_SYNC.endpointUrl.includes('PASTE_')) {
+        if (showNotification && typeof showToast === 'function') showToast('Supabase cloud sync is not configured.', 'error');
         return;
       }
       if (!navigator.onLine) {
@@ -750,7 +769,10 @@
         const pullRevisionAtStart = CLOUD_SYNC.localRevision;
         const sep = CLOUD_SYNC.endpointUrl.includes('?') ? '&' : '?';
         const url = `${CLOUD_SYNC.endpointUrl}${sep}storeId=${encodeURIComponent(CLOUD_SYNC.storeId)}&_t=${Date.now()}`;
-        const res = await fetch(url, { cache: 'no-store' });
+        const res = await fetch(url, {
+          cache: 'no-store',
+          headers: await getSupabaseSyncHeaders()
+        });
         if (!res.ok) throw new Error('Cloud download failed.');
         const data = await res.json();
         if (!data || data.ok !== true) throw new Error((data && data.error) || 'Invalid cloud response.');
@@ -1224,6 +1246,8 @@
         saveData();
         render();
         showToast(`Welcome, ${state.username}!`);
+        // Cloud data is protected by Supabase Auth; refresh after sign-in.
+        pullSyncFromCloud(false, true);
       } catch (err) {
         try { await client.auth.signOut(); } catch (_) {}
         state.isAuthenticated = false;
@@ -4101,7 +4125,7 @@
         }
 
         const newHash = await hashPassword(newPass);
-        const response = await fetch(CLOUD_SYNC.endpointUrl, {
+        const response = await fetch(CLOUD_SYNC.legacyPasswordEndpointUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
