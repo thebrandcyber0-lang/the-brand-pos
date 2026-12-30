@@ -535,6 +535,9 @@
       // Checkout & Barcode Scanner State
       checkoutSearch: '',
       checkoutCategory: 'All',
+      customCheckoutName: '',
+      customCheckoutPrice: '',
+      customCheckoutQty: '1',
       scannerOpen: false,
       scannerTarget: 'checkout', // 'checkout' | 'inventory'
       scannerStatus: '',
@@ -2513,6 +2516,26 @@
       showToast('Added to current sale.');
     }
 
+    // Add a one-off item or service directly to this sale without changing inventory.
+    function addCustomCheckoutItem() {
+      const name = String(state.customCheckoutName || '').trim();
+      const price = Number(state.customCheckoutPrice);
+      const qty = Number(state.customCheckoutQty);
+      if (!name) { showToast('Enter the custom item or service description.', 'error'); return; }
+      if (!Number.isFinite(price) || price < 0) { showToast('Enter a valid unit price in KES.', 'error'); return; }
+      if (!Number.isInteger(qty) || qty < 1) { showToast('Enter a whole-number quantity of at least 1.', 'error'); return; }
+      const id = 'custom_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+      state.cart.push({
+        id, name, sellPrice: price, buyPrice: '', category: 'Custom Item / Service',
+        qty, trackStock: false, maxStock: null, isCustom: true
+      });
+      state.customCheckoutName = '';
+      state.customCheckoutPrice = '';
+      state.customCheckoutQty = '1';
+      render();
+      showToast('Custom item / service added to this sale.');
+    }
+
     // Add a product or service selected from the checkout inventory dropdown.
     function addSelectedCheckoutItem(selectEl) {
       const itemId = selectEl && selectEl.value;
@@ -2561,6 +2584,9 @@
       state.splitCashAmount = '';
       state.splitMpesaAmount = '';
       state.splitDebtAmount = '';
+      state.customCheckoutName = '';
+      state.customCheckoutPrice = '';
+      state.customCheckoutQty = '1';
       state.checkoutCustomerName = '';
       state.checkoutCustomerPhone = '';
       render();
@@ -2871,6 +2897,9 @@
       state.splitCashAmount = '';
       state.splitMpesaAmount = '';
       state.splitDebtAmount = '';
+      state.customCheckoutName = '';
+      state.customCheckoutPrice = '';
+      state.customCheckoutQty = '1';
       render();
       const saleToastMessage = (state.paymentMethod === 'Debt' || (useMixedLoyalty && effectivePaymentMethod === 'Debt') || splitHasDebt)
         ? `Credit portion added to Debt Management for ${resolvedName}!`
@@ -4722,6 +4751,19 @@
 
           <div class="xl:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-md p-5 sticky top-4 self-start max-h-[calc(100vh-2rem)] overflow-y-auto overscroll-contain space-y-5">
             <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div class="bg-white rounded-2xl border border-dashed border-brandBlue-300 p-4 space-y-3">
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">One-off Custom Item / Service</h3>
+                  <p class="text-[11px] text-slate-500">For an item or service not listed in Inventory & Services. It will be added to this sale only and will not change stock or the inventory catalogue.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                  <input type="text" value="${employeeAdminEscape(state.customCheckoutName)}" oninput="state.customCheckoutName=this.value" placeholder="Item or service description" class="sm:col-span-2 w-full px-3 py-2 rounded-lg border border-slate-200 text-xs" />
+                  <input type="number" min="0" step="0.01" value="${state.customCheckoutPrice}" oninput="state.customCheckoutPrice=this.value" placeholder="Unit price (KES)" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs" />
+                  <input type="number" min="1" step="1" value="${state.customCheckoutQty}" oninput="state.customCheckoutQty=this.value" placeholder="Qty" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs" />
+                  <button type="button" onclick="addCustomCheckoutItem()" class="px-3 py-2 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold cursor-pointer">Add to Sale</button>
+                </div>
+              </div>
+
               <div>
                 <h3 class="text-lg font-extrabold text-slate-900">Current Sale</h3>
                 <p class="text-xs text-slate-500">${cartCount} item(s) in basket</p>
@@ -4739,7 +4781,7 @@
               ` : state.cart.map(c => `
                 <div class="py-2.5 flex items-center justify-between gap-2">
                   <div class="min-w-0 flex-1">
-                    <p class="text-xs font-bold text-slate-900 truncate">${c.name}</p>
+                    <p class="text-xs font-bold text-slate-900 truncate">${employeeAdminEscape(c.name)} ${c.isCustom ? '<span class="text-[9px] text-indigo-600">(CUSTOM)</span>' : ''}</p>
                     <p class="text-[11px] font-mono text-slate-500">KES ${formatKES(c.sellPrice)} each</p>
                   </div>
                   <div class="flex items-center border border-slate-200 rounded-lg bg-slate-50">
