@@ -5435,8 +5435,24 @@
       // Show only debtors with an outstanding balance. Cleared debt records
       // remain stored for payment acknowledgements and historical records.
       const filteredDebts = state.debts.filter(d => Number(d.balance) > 0).filter(d =>
-        d.customerName.toLowerCase().includes(q) || (d.phone && d.phone.includes(q)) || d.itemsSummary.toLowerCase().includes(q)
-      );
+        String(d.customerName || '').toLowerCase().includes(q) ||
+        String(d.phone || '').includes(q) ||
+        String(d.itemsSummary || '').toLowerCase().includes(q)
+      ).slice().sort((a, b) => {
+        // Sort active debtors newest-first using the saved business date.
+        // Support both ISO (YYYY-MM-DD) and legacy display (DD/MM/YYYY) dates.
+        const debtSortKey = debt => {
+          const raw = String(debt.isoDate || debt.date || '').trim();
+          let match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+          if (match) return `${match[1]}-${String(match[2]).padStart(2, '0')}-${String(match[3]).padStart(2, '0')}`;
+          match = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+          if (match) return `${match[3]}-${String(match[2]).padStart(2, '0')}-${String(match[1]).padStart(2, '0')}`;
+          return '';
+        };
+        const dateOrder = debtSortKey(b).localeCompare(debtSortKey(a));
+        if (dateOrder !== 0) return dateOrder;
+        return String(b.time || '').localeCompare(String(a.time || ''));
+      });
 
       const totalOutstanding = state.debts.reduce((sum, d) => sum + d.balance, 0);
       const activeDebtObj = state.debts.find(d => d.id === state.activeDebtModal);
