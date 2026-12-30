@@ -550,6 +550,7 @@
       inventoryMovements: [],
       inventoryMovementsLoading: false,
       inventoryMovementsLoaded: false,
+      inventoryMovementsExpanded: false,
       inventoryMovementsError: '',
       invModalOpen: false,
       editingItem: null,
@@ -4851,6 +4852,44 @@
       return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' });
     }
 
+    function adjustInventoryStock(id, direction) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'adjust inventory stock')) return;
+      const item = state.inventory.find(i => String(i.id) === String(id));
+      if (!item || !item.trackStock) {
+        showToast('This item does not track stock.', 'error');
+        return;
+      }
+      const input = document.getElementById(`stock-adjust-${id}`);
+      const quantity = Number(input && input.value);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        showToast('Enter a quantity greater than zero.', 'error');
+        if (input) input.focus();
+        return;
+      }
+      const previousStock = Number(item.stock || 0);
+      const change = direction === 'out' ? -quantity : quantity;
+      const newStock = previousStock + change;
+      if (newStock < 0) {
+        showToast(`Cannot remove ${quantity}. Only ${previousStock} in stock.`, 'error');
+        if (input) input.focus();
+        return;
+      }
+      const changedAt = new Date().toISOString();
+      item.stock = newStock;
+      item.updatedAt = changedAt;
+      item.stockMovement = {
+        reason: direction === 'out' ? 'Manual stock reduction' : 'Manual stock addition',
+        reference: '',
+        employeeId: state.employeeId || '',
+        employeeName: state.username || '',
+        employeeRole: state.employeeRole || '',
+        changedAt
+      };
+      saveData();
+      render();
+      showToast(`${direction === 'out' ? 'Removed' : 'Added'} ${quantity} ${item.unit || 'unit'}${quantity === 1 ? '' : 's'} ${direction === 'out' ? 'from' : 'to'} ${item.name}.`);
+    }
+
     function renderInventoryView() {
       const q = state.invSearch.toLowerCase();
       const items = state.inventory.filter(i => {
@@ -4938,12 +4977,15 @@
               <h3 class="font-extrabold text-slate-900">Inventory Movement History</h3>
               <p class="text-xs text-slate-500">Review stock additions, reductions, sales and employee activity.</p>
             </div>
-            <button type="button" onclick="loadInventoryMovementHistory()" ${state.inventoryMovementsLoading ? 'disabled' : ''} class="px-4 py-2 rounded-xl bg-brandBlue-700 hover:bg-brandBlue-800 text-white text-xs font-bold disabled:opacity-60 cursor-pointer">
-              ${state.inventoryMovementsLoading ? 'Loading history…' : state.inventoryMovementsLoaded ? 'Refresh History' : 'Load History'}
-            </button>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="state.inventoryMovementsExpanded = !state.inventoryMovementsExpanded; render();" class="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer">
+                ${state.inventoryMovementsExpanded ? 'Hide History' : 'View Stock Movements'}
+              </button>
+              ${state.inventoryMovementsExpanded ? `<button type="button" onclick="loadInventoryMovementHistory()" ${state.inventoryMovementsLoading ? 'disabled' : ''} class="px-4 py-2 rounded-xl bg-brandBlue-700 hover:bg-brandBlue-800 text-white text-xs font-bold disabled:opacity-60 cursor-pointer">${state.inventoryMovementsLoading ? 'Loading…' : state.inventoryMovementsLoaded ? 'Refresh' : 'Load History'}</button>` : ''}
+            </div>
           </div>
-          ${state.inventoryMovementsError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">${employeeAdminEscape(state.inventoryMovementsError)}</div>` : ''}
-          ${state.inventoryMovementsLoaded ? `
+          ${state.inventoryMovementsExpanded && state.inventoryMovementsError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">${employeeAdminEscape(state.inventoryMovementsError)}</div>` : ''}
+          ${state.inventoryMovementsExpanded && state.inventoryMovementsLoaded ? `
             <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
               <div class="p-4 border-b border-slate-100 flex items-center justify-between gap-3">
                 <h3 class="font-bold text-slate-800">Recent movements</h3>
@@ -4995,13 +5037,14 @@
                     <th class="py-3 px-4 text-right">Buying (KES)</th>
                     <th class="py-3 px-4 text-right">Selling (KES)</th>
                     <th class="py-3 px-4 text-center">In Stock</th>
+                    <th class="py-3 px-4 text-center">Add / Remove Stock</th>
                     <th class="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-sm">
                   ${items.length === 0 ? `
                     <tr>
-                      <td colspan="8" class="py-10 text-center text-slate-400 text-xs">No inventory items yet. Click <strong>+ Add New Item / Service</strong> above to get started.</td>
+                      <td colspan="9" class="py-10 text-center text-slate-400 text-xs">No inventory items yet. Click <strong>+ Add New Item / Service</strong> above to get started.</td>
                     </tr>
                   ` : items.map(item => `
                     <tr class="hover:bg-slate-50/70">
@@ -5023,6 +5066,9 @@
                             ? `<span class="inline-flex items-center gap-1.5"><span class="font-mono text-xs text-slate-700">${item.stock}</span><span class="px-2 py-0.5 rounded-full border border-red-300 text-[10px] leading-4 font-bold text-red-700 bg-red-50">Low</span></span>`
                             : `<span class="inline-flex items-center gap-1.5"><span class="font-mono text-xs text-slate-700">${item.stock}</span><span class="px-2 py-0.5 rounded-full border border-emerald-600 text-[10px] leading-4 font-bold text-emerald-700 bg-white">OK</span></span>`
                         }
+                      </td>
+                      <td class="py-2 px-3 text-center">
+                        ${item.trackStock ? `<div class="inline-flex flex-col items-center gap-1"><input id="stock-adjust-${item.id}" type="number" min="1" step="1" inputmode="numeric" placeholder="Qty" aria-label="Quantity to add or remove for ${employeeAdminEscape(item.name)}" class="w-20 px-2 py-1.5 rounded-lg border border-slate-300 text-center text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brandBlue-500" /><div class="flex items-center gap-1"><button type="button" onclick="adjustInventoryStock('${item.id}','in')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer">+ Add</button><button type="button" onclick="adjustInventoryStock('${item.id}','out')" class="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[10px] font-bold cursor-pointer">− Remove</button></div></div>` : '<span class="text-xs text-slate-300">—</span>'}
                       </td>
                       <td class="py-3 px-4">
                         <div class="flex items-center justify-end gap-2">
