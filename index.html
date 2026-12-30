@@ -546,6 +546,7 @@
       // Inventory UI State
       invSearch: '',
       invSort: 'latest',
+      invStockFilter: 'all',
       invModalOpen: false,
       editingItem: null,
       invImageData: '',
@@ -2656,11 +2657,19 @@
         }
       }
 
+      const stockThresholdAlerts = [];
       state.cart.forEach(cItem => {
         const inv = state.inventory.find(i => i.id === cItem.id);
         if (inv && inv.trackStock) {
-          inv.stock = Math.max(0, inv.stock - cItem.qty);
+          const previousStock = Number(inv.stock) || 0;
+          const threshold = inv.lowStockAlert == null ? 10 : Number(inv.lowStockAlert);
+          inv.stock = Math.max(0, previousStock - Number(cItem.qty || 0));
           inv.updatedAt = new Date().toISOString();
+          if (previousStock > threshold && inv.stock <= threshold) {
+            stockThresholdAlerts.push(inv.stock <= 0 ? `${inv.name}: OUT OF STOCK` : `${inv.name}: LOW STOCK (${inv.stock} left)`);
+          } else if (previousStock > 0 && inv.stock <= 0) {
+            stockThresholdAlerts.push(`${inv.name}: OUT OF STOCK`);
+          }
         }
       });
 
@@ -2809,9 +2818,12 @@
       state.checkoutDueDate = '';
       state.loyaltyPointsToRedeem = '';
       render();
-      showToast((state.paymentMethod === 'Debt' || (useMixedLoyalty && effectivePaymentMethod === 'Debt'))
+      const saleToastMessage = (state.paymentMethod === 'Debt' || (useMixedLoyalty && effectivePaymentMethod === 'Debt'))
         ? `Credit sale added to Debt Management for ${resolvedName}!`
-        : 'Sale recorded successfully!');
+        : 'Sale recorded successfully!';
+      showToast(stockThresholdAlerts.length
+        ? `${saleToastMessage} Stock alert: ${stockThresholdAlerts.join('; ')}`
+        : saleToastMessage);
     }
 
     // =========================================================================
@@ -4800,9 +4812,17 @@
 
     function renderInventoryView() {
       const q = state.invSearch.toLowerCase();
-      const items = state.inventory.filter(i =>
-        String(i.name || '').toLowerCase().includes(q) || (i.barcode && String(i.barcode).toLowerCase().includes(q)) || (i.sku && String(i.sku).toLowerCase().includes(q)) || String(i.category || '').toLowerCase().includes(q)
-      );
+      const items = state.inventory.filter(i => {
+        const matchesSearch = String(i.name || '').toLowerCase().includes(q) || (i.barcode && String(i.barcode).toLowerCase().includes(q)) || (i.sku && String(i.sku).toLowerCase().includes(q)) || String(i.category || '').toLowerCase().includes(q);
+        const threshold = i.lowStockAlert == null ? 10 : Number(i.lowStockAlert);
+        const isTracked = !!i.trackStock;
+        const matchesStockFilter = state.invStockFilter === 'low'
+          ? isTracked && Number(i.stock) > 0 && Number(i.stock) <= threshold
+          : state.invStockFilter === 'out'
+            ? isTracked && Number(i.stock) <= 0
+            : state.invStockFilter === 'all' || !state.invStockFilter;
+        return matchesSearch && matchesStockFilter;
+      });
       const inventoryAddedTime = item => {
         if (item && item.createdAt) {
           const created = Date.parse(item.createdAt);
@@ -4821,7 +4841,8 @@
         return sortMode === 'oldest' ? -difference : difference;
       });
 
-      const lowStockCount = state.inventory.filter(i => i.trackStock && i.stock <= (i.lowStockAlert == null ? 10 : Number(i.lowStockAlert))).length;
+      const lowStockCount = state.inventory.filter(i => i.trackStock && Number(i.stock) > 0 && Number(i.stock) <= (i.lowStockAlert == null ? 10 : Number(i.lowStockAlert))).length;
+      const outOfStockCount = state.inventory.filter(i => i.trackStock && Number(i.stock) <= 0).length;
       const totalStockValue = state.inventory.reduce((sum, i) => sum + (i.trackStock ? i.stock * i.sellPrice : 0), 0);
 
       return `
@@ -4839,15 +4860,19 @@
             </button>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="bg-white p-4 rounded-2xl border border-slate-200">
               <p class="text-xs font-semibold text-slate-500">Total Catalog Items</p>
               <p class="text-2xl font-extrabold text-brandBlue-700 mt-1">${state.inventory.length}</p>
             </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200">
-              <p class="text-xs font-semibold text-slate-500">Low Stock Alerts</p>
+            <button type="button" onclick="state.invStockFilter = state.invStockFilter === 'low' ? 'all' : 'low'; render();" class="text-left bg-white p-4 rounded-2xl border ${state.invStockFilter === 'low' ? 'border-brandOrange-500 ring-2 ring-orange-100' : 'border-slate-200'} hover:border-brandOrange-400 transition cursor-pointer">
+              <p class="text-xs font-semibold text-slate-500">Low Stock Alerts · Click to filter</p>
               <p class="text-2xl font-extrabold ${lowStockCount > 0 ? 'text-brandOrange-600' : 'text-emerald-600'} mt-1">${lowStockCount}</p>
-            </div>
+            </button>
+            <button type="button" onclick="state.invStockFilter = state.invStockFilter === 'out' ? 'all' : 'out'; render();" class="text-left bg-white p-4 rounded-2xl border ${state.invStockFilter === 'out' ? 'border-red-500 ring-2 ring-red-100' : 'border-slate-200'} hover:border-red-400 transition cursor-pointer">
+              <p class="text-xs font-semibold text-slate-500">Out of Stock · Click to filter</p>
+              <p class="text-2xl font-extrabold ${outOfStockCount > 0 ? 'text-red-600' : 'text-emerald-600'} mt-1">${outOfStockCount}</p>
+            </button>
             <div class="bg-white p-4 rounded-2xl border border-slate-200">
               <div class="flex items-center justify-between gap-2">
                 <p class="text-xs font-semibold text-slate-500">Total Projected Revenue</p>
