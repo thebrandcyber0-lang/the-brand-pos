@@ -4575,6 +4575,10 @@
       const differenceEl = document.getElementById('split-payment-difference');
       if (allocatedEl) allocatedEl.textContent = `KES ${formatKES(allocated)}`;
       if (differenceEl) differenceEl.textContent = `KES ${formatKES(total - allocated)}`;
+      const mpesaDetails = document.getElementById('split-payment-mpesa-details');
+      const debtDetails = document.getElementById('split-payment-debt-details');
+      if (mpesaDetails) mpesaDetails.classList.toggle('hidden', (Number(state.splitMpesaAmount) || 0) <= 0);
+      if (debtDetails) debtDetails.classList.toggle('hidden', (Number(state.splitDebtAmount) || 0) <= 0);
     }
 
     function renderCheckoutView() {
@@ -4867,22 +4871,24 @@
                   <label class="block font-bold">Cash amount (KES)</label>
                   <input type="number" min="0" step="0.01" value="${state.splitCashAmount}" oninput="state.splitCashAmount=this.value; updateSplitPaymentPreview();" class="w-full p-2 rounded-lg border bg-white" placeholder="0.00"/>
                   <label class="block font-bold">M-PESA amount (KES)</label>
-                  <input type="number" min="0" step="0.01" value="${state.splitMpesaAmount}" oninput="state.splitMpesaAmount=this.value; updateSplitPaymentPreview();" onchange="render();" class="w-full p-2 rounded-lg border bg-white" placeholder="0.00"/>
+                  <input type="number" min="0" step="0.01" value="${state.splitMpesaAmount}" oninput="state.splitMpesaAmount=this.value; updateSplitPaymentPreview();" class="w-full p-2 rounded-lg border bg-white" placeholder="0.00"/>
                   <label class="block font-bold">Credit / Debt amount (KES)</label>
-                  <input type="number" min="0" step="0.01" value="${state.splitDebtAmount}" oninput="state.splitDebtAmount=this.value; updateSplitPaymentPreview();" onchange="render();" class="w-full p-2 rounded-lg border bg-white" placeholder="0.00"/>
+                  <input type="number" min="0" step="0.01" value="${state.splitDebtAmount}" oninput="state.splitDebtAmount=this.value; updateSplitPaymentPreview();" class="w-full p-2 rounded-lg border bg-white" placeholder="0.00"/>
                   <div class="rounded-lg bg-white border border-indigo-200 p-2 space-y-1">
                     <div class="flex justify-between"><span>Allocated total</span><strong id="split-payment-allocated">KES ${formatKES((Number(state.splitCashAmount)||0)+(Number(state.splitMpesaAmount)||0)+(Number(state.splitDebtAmount)||0))}</strong></div>
                     <div class="flex justify-between"><span>Sale total</span><strong>KES ${formatKES(cartSubtotal)}</strong></div>
                     <div class="flex justify-between font-extrabold"><span>Remaining / Difference</span><strong id="split-payment-difference">KES ${formatKES(cartSubtotal-((Number(state.splitCashAmount)||0)+(Number(state.splitMpesaAmount)||0)+(Number(state.splitDebtAmount)||0)))}</strong></div>
                   </div>
-                  ${(Number(state.splitMpesaAmount)||0)>0 ? `<label class="block font-bold">M-PESA confirmation code (optional)</label><input type="text" value="${state.mpesaRef}" oninput="state.mpesaRef=this.value.toUpperCase()" class="w-full p-2 rounded-lg border bg-white" placeholder="Transaction code"/>` : ''}
-                  ${(Number(state.splitDebtAmount)||0)>0 ? `
-                    <div class="rounded-lg border border-orange-200 bg-orange-50 p-2 space-y-2">
-                      <div class="font-extrabold text-orange-900">Customer details for the credit portion</div>
-                      <label class="block font-bold">Payment due date</label>
-                      <input type="date" min="${new Date().toISOString().slice(0,10)}" value="${state.checkoutDueDate}" onchange="state.checkoutDueDate=this.value" class="w-full p-2 rounded-lg border bg-white"/>
-                      <p class="text-orange-800">Only the amount allocated to Credit / Debt will be recorded as outstanding.</p>
-                    </div>` : ''}
+                  <div id="split-payment-mpesa-details" class="${(Number(state.splitMpesaAmount)||0)>0 ? '' : 'hidden'}">
+                    <label class="block font-bold">M-PESA confirmation code (optional)</label>
+                    <input type="text" value="${state.mpesaRef}" oninput="state.mpesaRef=this.value.toUpperCase()" class="w-full p-2 rounded-lg border bg-white" placeholder="Transaction code"/>
+                  </div>
+                  <div id="split-payment-debt-details" class="rounded-lg border border-orange-200 bg-orange-50 p-2 space-y-2 ${(Number(state.splitDebtAmount)||0)>0 ? '' : 'hidden'}">
+                    <div class="font-extrabold text-orange-900">Customer details for the credit portion</div>
+                    <label class="block font-bold">Payment due date</label>
+                    <input type="date" min="${new Date().toISOString().slice(0,10)}" value="${state.checkoutDueDate}" onchange="state.checkoutDueDate=this.value" class="w-full p-2 rounded-lg border bg-white"/>
+                    <p class="text-orange-800">Only the amount allocated to Credit / Debt will be recorded as outstanding.</p>
+                  </div>
                   <p class="font-semibold text-indigo-900">Enter 0 for any method not used. Cash, M-PESA and Credit / Debt can be combined in one transaction.</p>
                 </div>
               ` : ''}
