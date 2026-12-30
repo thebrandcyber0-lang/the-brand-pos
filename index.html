@@ -375,6 +375,9 @@
         if (typeof saved.reportToDate === 'string') state.reportToDate = saved.reportToDate;
         if (typeof saved.reportFilterDate === 'string') state.reportFilterDate = saved.reportFilterDate;
         if (typeof saved.dailyFilterDate === 'string') state.dailyFilterDate = saved.dailyFilterDate;
+        // Daily Cash-Up should always open on the current Nairobi business date,
+        // not a previously persisted date from the prior session/day.
+        if (state.activeTab === 'daily') state.dailyFilterDate = getNairobiISODate();
       } catch (_) {}
     }
 
@@ -1208,8 +1211,17 @@
       }
     }
 
+    function getNairobiISODate() {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Africa/Nairobi', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date());
+      const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+      return `${values.year}-${values.month}-${values.day}`;
+    }
+
     function setActiveTab(tabId) {
       state.activeTab = tabId;
+      if (tabId === 'daily') state.dailyFilterDate = getNairobiISODate();
       state.mobileNavOpen = false;
       persistViewState();
       render();
