@@ -487,6 +487,14 @@
       smsCampaignHistoryLoading: false,
       smsCampaignHistoryLoaded: false,
       smsCampaignHistoryError: '',
+      smsSchedule: null,
+      smsScheduleLoaded: false,
+      smsScheduleLoading: false,
+      smsScheduleSaving: false,
+      smsScheduleError: '',
+      smsScheduleResult: '',
+      smsScheduleMessage: '',
+      smsScheduleTime: '19:00',
       cashierShift: null,
       cashierActiveShifts: [],
       cashierShiftTotals: { cash: 0, mpesa: 0, credit: 0, total: 0 },
@@ -6912,6 +6920,71 @@
       render();
     }
 
+    async function loadSmsSchedule(force = false) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'manage the promotional SMS schedule')) return;
+      if (state.smsScheduleLoading || (state.smsScheduleLoaded && !force)) return;
+      state.smsScheduleLoading = true;
+      state.smsScheduleError = '';
+      render();
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('advanta-sms', { body: { action: 'schedule_get' } });
+        if (error) throw new Error(error.message || 'Could not load the weekly schedule.');
+        if (!data || data.success !== true) throw new Error(data?.error || 'Could not load the weekly schedule.');
+        state.smsSchedule = data.schedule || null;
+        state.smsScheduleLoaded = true;
+        state.smsScheduleMessage = data.schedule?.message || '';
+        state.smsScheduleTime = String(data.schedule?.send_time || '19:00').slice(0, 5);
+      } catch (err) { state.smsScheduleError = err?.message || 'Could not load the weekly schedule.'; }
+      state.smsScheduleLoading = false;
+      render();
+    }
+
+    async function saveSmsSchedule() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'save the promotional SMS schedule')) return;
+      if (state.smsScheduleSaving) return;
+      const message = String(document.getElementById('sms-schedule-message')?.value ?? state.smsScheduleMessage).trim();
+      const sendTime = String(document.getElementById('sms-schedule-time')?.value ?? state.smsScheduleTime);
+      if (!message) { showToast('Enter the weekly promotional message before saving.', 'error'); return; }
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime)) { showToast('Choose a valid send time.', 'error'); return; }
+      state.smsScheduleSaving = true; state.smsScheduleError = ''; state.smsScheduleResult = ''; render();
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('advanta-sms', { body: {
+          action: 'schedule_save', message, send_time: sendTime, enabled: state.smsSchedule?.enabled === true
+        } });
+        if (error) throw new Error(error.message || 'Could not save the weekly schedule.');
+        if (!data || data.success !== true) throw new Error(data?.error || 'Could not save the weekly schedule.');
+        state.smsSchedule = data.schedule; state.smsScheduleLoaded = true;
+        state.smsScheduleMessage = data.schedule.message || ''; state.smsScheduleTime = String(data.schedule.send_time || sendTime).slice(0, 5);
+        state.smsScheduleResult = 'Weekly Monday schedule saved. No SMS has been sent.';
+        showToast('Weekly promotional schedule saved.');
+      } catch (err) { state.smsScheduleError = err?.message || 'Could not save the weekly schedule.'; }
+      state.smsScheduleSaving = false; render();
+    }
+
+    async function toggleSmsSchedule(enabled) {
+      if (!requireEmployeeRole(['administrator', 'manager'], enabled ? 'activate the promotional SMS schedule' : 'pause the promotional SMS schedule')) return;
+      if (enabled && !String(state.smsSchedule?.message || state.smsScheduleMessage || '').trim()) {
+        showToast('Save a promotional message before activating the schedule.', 'error'); return;
+      }
+      const verb = enabled ? 'activate' : 'pause';
+      if (!confirm(`${enabled ? 'Activate' : 'Pause'} the automatic Monday SMS campaign? ${enabled ? 'It will send to currently opted-in customers at the saved time.' : 'No future automatic campaigns will be sent while paused.'}`)) return;
+      try {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase is not configured.');
+        const { data, error } = await client.functions.invoke('advanta-sms', { body: { action: 'schedule_toggle', enabled } });
+        if (error) throw new Error(error.message || `Could not ${verb} the schedule.`);
+        if (!data || data.success !== true) throw new Error(data?.error || `Could not ${verb} the schedule.`);
+        state.smsSchedule = data.schedule; state.smsScheduleLoaded = true;
+        state.smsScheduleResult = enabled ? 'Automatic Monday campaign activated.' : 'Automatic Monday campaign paused.';
+        showToast(enabled ? 'Automatic SMS schedule activated.' : 'Automatic SMS schedule paused.');
+      } catch (err) { state.smsScheduleError = err?.message || `Could not ${verb} the schedule.`; }
+      render();
+    }
+
     function renderSmsMarketingView() {
       const balance = state.smsBalance === null ? '—' : state.smsBalance;
       const contacts = (state.loyaltyCustomers || []).slice().sort((a, b) =>
@@ -6947,6 +7020,24 @@
             ${state.smsBalanceError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">${employeeAdminEscape(state.smsBalanceError)}</div>` : ''}
             ${state.smsBalance === null && !state.smsBalanceLoading && !state.smsBalanceError ? '<p class="text-sm text-slate-500">Your SMS balance has not been checked yet. Select Refresh balance to retrieve it securely.</p>' : ''}
           </div>
+
+          <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div><h3 class="text-lg font-extrabold text-slate-900">Weekly Promotional SMS Schedule</h3><p class="text-sm text-slate-500 mt-1">Automatically send one campaign every Monday using the saved Nairobi time.</p></div>
+              <span class="inline-flex rounded-full px-3 py-1 text-xs font-extrabold ${state.smsSchedule?.enabled ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-700'}">${state.smsSchedule?.enabled ? 'ACTIVE' : 'PAUSED'}</span>
+            </div>
+            <div class="rounded-xl bg-blue-50 border border-blue-200 p-3 text-sm text-blue-900">The schedule is permanent and runs on the server, even when the POS browser is closed. It only sends to customers who are opted in at send time. Saving does not send an SMS; automatic sending starts only after you activate it.</div>
+            ${state.smsScheduleLoading ? '<p class="text-sm text-slate-500">Loading weekly schedule…</p>' : ''}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div class="sm:col-span-2"><label for="sms-schedule-message" class="block text-sm font-bold text-slate-700 mb-1">Monday promotional message</label><textarea id="sms-schedule-message" maxlength="1000" rows="4" oninput="state.smsScheduleMessage=this.value" placeholder="Write the message to send every Monday…" class="w-full px-3 py-3 rounded-xl border border-slate-300 text-sm">${employeeAdminEscape(state.smsScheduleMessage)}</textarea><p class="text-xs text-slate-500 mt-1">Maximum 1,000 characters. The message can be edited at any time.</p></div>
+              <div><label for="sms-schedule-day" class="block text-sm font-bold text-slate-700 mb-1">Repeat</label><input id="sms-schedule-day" value="Every Monday" disabled class="w-full px-3 py-3 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-600" /></div>
+              <div><label for="sms-schedule-time" class="block text-sm font-bold text-slate-700 mb-1">Send time (Kenya time)</label><input id="sms-schedule-time" type="time" value="${employeeAdminEscape(state.smsScheduleTime || '19:00')}" onchange="state.smsScheduleTime=this.value" class="w-full px-3 py-3 rounded-xl border border-slate-300 text-sm" /></div>
+            </div>
+            <div class="flex flex-wrap gap-3"><button type="button" onclick="saveSmsSchedule()" ${state.smsScheduleSaving ? 'disabled' : ''} class="px-5 py-3 rounded-xl bg-brandBlue-800 hover:bg-brandBlue-900 disabled:opacity-50 text-white text-sm font-extrabold">${state.smsScheduleSaving ? 'Saving…' : 'Save weekly schedule'}</button>${state.smsSchedule?.enabled ? '<button type="button" onclick="toggleSmsSchedule(false)" class="px-5 py-3 rounded-xl border border-amber-300 text-amber-800 hover:bg-amber-50 text-sm font-extrabold">Pause automatic messages</button>' : '<button type="button" onclick="toggleSmsSchedule(true)" class="px-5 py-3 rounded-xl bg-green-700 hover:bg-green-800 text-white text-sm font-extrabold">Activate Monday schedule</button>'}<button type="button" onclick="loadSmsSchedule(true)" class="px-4 py-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-sm font-bold">Refresh schedule</button></div>
+            ${state.smsScheduleError ? `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">${employeeAdminEscape(state.smsScheduleError)}</div>` : ''}
+            ${state.smsScheduleResult ? `<div class="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-sm font-semibold">${employeeAdminEscape(state.smsScheduleResult)}</div>` : ''}
+            <p class="text-xs text-slate-500">Time zone: Africa/Nairobi (EAT, UTC+3). The scheduler checks the saved time every minute. The same Monday campaign cannot be submitted twice.</p>
+          </section>
 
           <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -7418,7 +7509,7 @@
         case 'documents': activeContent = renderDocumentsView(); break;
         case 'settings': activeContent = renderSettingsView(); break;
         case 'employees': activeContent = renderEmployeesView(); if (!state.employeeAdminLoading && !state.employeeAdminLoaded && !state.employeeAdminError) loadEmployeeAdminRows(); break;
-        case 'sms-marketing': activeContent = renderSmsMarketingView(); if (!state.smsCampaignHistoryLoaded && !state.smsCampaignHistoryLoading && !state.smsCampaignHistoryError) loadSmsCampaignHistory(); break;
+        case 'sms-marketing': activeContent = renderSmsMarketingView(); if (!state.smsCampaignHistoryLoaded && !state.smsCampaignHistoryLoading && !state.smsCampaignHistoryError) loadSmsCampaignHistory(); if (!state.smsScheduleLoaded && !state.smsScheduleLoading && !state.smsScheduleError) loadSmsSchedule(); break;
         default: activeContent = renderCheckoutView();
       }
 
