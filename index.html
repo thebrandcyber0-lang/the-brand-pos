@@ -4633,29 +4633,6 @@
       const changeDue = (!isNaN(tenderedNum) && tenderedNum >= cartSubtotal) ? (tenderedNum - cartSubtotal) : 0;
 
       return `
-        <section class="mb-6 w-full bg-white rounded-2xl border border-brandBlue-200 shadow-sm p-4 sm:p-5 space-y-4" aria-label="One-off custom item or service">
-          <div>
-            <h3 class="text-base font-extrabold text-slate-900">One-off Custom Item / Service</h3>
-            <p class="mt-1 text-sm leading-relaxed text-slate-600">Use this for an item or service not listed in Inventory & Services. It is added to this sale only; it will not change stock or the inventory catalogue.</p>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
-            <div class="xl:col-span-6 min-w-0">
-              <label class="block text-xs font-bold text-slate-700 mb-1.5">Item / service description</label>
-              <input type="text" value="${employeeAdminEscape(state.customCheckoutName)}" oninput="state.customCheckoutName=this.value" placeholder="Enter item or service description" aria-label="Custom item or service description" class="w-full min-w-0 px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm" />
-            </div>
-            <div class="xl:col-span-2 min-w-0">
-              <label class="block text-xs font-bold text-slate-700 mb-1.5">Unit price (KES)</label>
-              <input type="number" min="0" step="0.01" value="${state.customCheckoutPrice}" oninput="state.customCheckoutPrice=this.value" placeholder="0.00" aria-label="Unit price in KES" class="w-full min-w-0 px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm" />
-            </div>
-            <div class="xl:col-span-1 min-w-0">
-              <label class="block text-xs font-bold text-slate-700 mb-1.5">Quantity</label>
-              <input type="number" min="1" step="1" value="${state.customCheckoutQty}" oninput="state.customCheckoutQty=this.value" placeholder="1" aria-label="Quantity" class="w-full min-w-0 px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm" />
-            </div>
-            <div class="sm:col-span-2 xl:col-span-3 min-w-0">
-              <button type="button" onclick="addCustomCheckoutItem()" class="w-full min-h-11 px-4 py-3 rounded-xl bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-sm font-extrabold cursor-pointer">+ Add Custom Item to Sale</button>
-            </div>
-          </div>
-        </section>
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           <div class="xl:col-span-8 space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -4721,7 +4698,7 @@
                 </button>
               </div>
             ` : `
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 max-h-[calc(100vh-22rem)] min-h-[16rem] overflow-y-auto overscroll-contain pr-1 pb-2 content-start" aria-label="Scrollable stock items">
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pr-1 pb-2 content-start" aria-label="Stock items">
               ${filteredItems.map(item => {
                 const qty = state.cardQtys[item.id] || 1;
                 const outOfStock = item.trackStock && item.stock <= 0;
@@ -4806,6 +4783,28 @@
                 </div>
               `).join('')}
             </div>
+
+            <details class="border border-slate-200 rounded-xl bg-slate-50/70 overflow-hidden">
+              <summary class="px-3 py-2.5 text-xs font-extrabold text-brandBlue-700 cursor-pointer select-none">+ Add one-off custom item / service</summary>
+              <div class="px-3 pb-3 pt-1 space-y-2.5 border-t border-slate-200">
+                <p class="text-[10px] leading-relaxed text-slate-500">For an item or service not listed in Inventory. It will be added to this sale only and will not change stock.</p>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Item / service description</label>
+                  <input type="text" value="${employeeAdminEscape(state.customCheckoutName)}" oninput="state.customCheckoutName=this.value" placeholder="Enter description" aria-label="Custom item or service description" class="w-full min-w-0 px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-600 mb-1">Unit price (KES)</label>
+                    <input type="number" min="0" step="0.01" value="${state.customCheckoutPrice}" oninput="state.customCheckoutPrice=this.value" placeholder="0.00" aria-label="Unit price in KES" class="w-full min-w-0 px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-600 mb-1">Quantity</label>
+                    <input type="number" min="1" step="1" value="${state.customCheckoutQty}" oninput="state.customCheckoutQty=this.value" placeholder="1" aria-label="Quantity" class="w-full min-w-0 px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+                  </div>
+                </div>
+                <button type="button" onclick="addCustomCheckoutItem()" class="w-full px-3 py-2 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-extrabold cursor-pointer">+ Add to Current Sale</button>
+              </div>
+            </details>
 
             <div class="pt-3 border-t border-slate-100 space-y-2">
               <div class="flex items-center justify-between">
@@ -7734,4 +7733,3 @@
   </script>
 </body>
 </html>
-
