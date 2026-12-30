@@ -545,6 +545,7 @@
 
       // Inventory UI State
       invSearch: '',
+      invSort: 'latest',
       invModalOpen: false,
       editingItem: null,
       invImageData: '',
@@ -3220,6 +3221,7 @@
       } else {
         const newItem = {
           id: 'item_' + Date.now(),
+          createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
           sku,
           barcode,
@@ -4799,8 +4801,25 @@
     function renderInventoryView() {
       const q = state.invSearch.toLowerCase();
       const items = state.inventory.filter(i =>
-        i.name.toLowerCase().includes(q) || (i.barcode && i.barcode.toLowerCase().includes(q)) || (i.sku && i.sku.toLowerCase().includes(q)) || i.category.toLowerCase().includes(q)
+        String(i.name || '').toLowerCase().includes(q) || (i.barcode && String(i.barcode).toLowerCase().includes(q)) || (i.sku && String(i.sku).toLowerCase().includes(q)) || String(i.category || '').toLowerCase().includes(q)
       );
+      const inventoryAddedTime = item => {
+        if (item && item.createdAt) {
+          const created = Date.parse(item.createdAt);
+          if (Number.isFinite(created)) return created;
+        }
+        const idTimestamp = item && String(item.id || '').match(/^item_(\d{10,})$/);
+        if (idTimestamp) return Number(idTimestamp[1]);
+        const updated = Date.parse(item && item.updatedAt || '');
+        return Number.isFinite(updated) ? updated : 0;
+      };
+      const sortMode = state.invSort || 'latest';
+      items.sort((a, b) => {
+        if (sortMode === 'az') return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+        if (sortMode === 'za') return String(b.name || '').localeCompare(String(a.name || ''), undefined, { sensitivity: 'base' });
+        const difference = inventoryAddedTime(b) - inventoryAddedTime(a);
+        return sortMode === 'oldest' ? -difference : difference;
+      });
 
       const lowStockCount = state.inventory.filter(i => i.trackStock && i.stock <= (i.lowStockAlert == null ? 10 : Number(i.lowStockAlert))).length;
       const totalStockValue = state.inventory.reduce((sum, i) => sum + (i.trackStock ? i.stock * i.sellPrice : 0), 0);
@@ -4849,14 +4868,25 @@
 
           <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-slate-100">
-              <input
-                id="inventory-search"
-                type="text"
-                value="${state.invSearch}"
-                oninput="state.invSearch = this.value; render();"
-                placeholder="Filter inventory by name, barcode, or category..."
-                class="w-full sm:w-96 px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
-              />
+              <div class="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+                <input
+                  id="inventory-search"
+                  type="text"
+                  value="${state.invSearch}"
+                  oninput="state.invSearch = this.value; render();"
+                  placeholder="Filter inventory by name, barcode, or category..."
+                  class="w-full sm:w-96 px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brandBlue-600"
+                />
+                <label class="flex items-center gap-2 text-xs font-bold text-slate-600 whitespace-nowrap">
+                  <span>Sort by</span>
+                  <select id="inventory-sort" onchange="state.invSort = this.value; render();" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brandBlue-600">
+                    <option value="latest" ${sortMode === 'latest' ? 'selected' : ''}>Latest Added</option>
+                    <option value="oldest" ${sortMode === 'oldest' ? 'selected' : ''}>Oldest Added</option>
+                    <option value="az" ${sortMode === 'az' ? 'selected' : ''}>Alphabetical A–Z</option>
+                    <option value="za" ${sortMode === 'za' ? 'selected' : ''}>Alphabetical Z–A</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
             <div class="overflow-x-auto">
