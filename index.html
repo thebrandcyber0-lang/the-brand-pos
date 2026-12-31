@@ -1828,7 +1828,7 @@
       };
     }
 
-    function downloadElementAsPDF(elementId, fileName = 'Document', orientation = 'portrait') {
+    async function downloadElementAsPDF(elementId, fileName = 'Document', orientation = 'portrait') {
       const source = document.getElementById(elementId);
       if (!source) {
         showToast('Document preview not found.', 'error');
@@ -1848,6 +1848,31 @@
         const periodLabel = `${data.fromDate || 'Beginning'} to ${data.toDate || 'Present'}`;
         const reportRef = `RPT-${getNowFormatted().isoDate.replace(/-/g, '')}-${String(Math.floor(100 + Math.random() * 900))}`;
         const fmt = v => `KES ${formatKES(v)}`;
+        const pdfSafe = value => String(value ?? '').replace(/[&<>\"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[ch]));
+        let reportExpenses = [];
+        if (employeeHasRole('administrator', 'manager')) {
+          try {
+            const expenseParams = new URLSearchParams();
+            if (data.fromDate) expenseParams.set('from', data.fromDate);
+            if (data.toDate) expenseParams.set('to', data.toDate);
+            const expenseQuery = expenseParams.toString() ? `?${expenseParams.toString()}` : '';
+            const expenseResult = await expenseFunctionRequest('GET', null, expenseQuery);
+            reportExpenses = Array.isArray(expenseResult.expenses) ? expenseResult.expenses : [];
+          } catch (expenseErr) {
+            showToast(`PDF not generated: operating expenses could not be loaded (${expenseErr.message}).`, 'error');
+            return;
+          }
+        }
+        const operatingExpenseTotal = reportExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+        const netProfit = data.grossProfit - operatingExpenseTotal;
+        const expenseCategoryTotals = {};
+        const expensePaymentTotals = {};
+        reportExpenses.forEach(item => {
+          const category = String(item.category || 'Uncategorised');
+          const method = String(item.payment_method || 'Unspecified');
+          expenseCategoryTotals[category] = (expenseCategoryTotals[category] || 0) + (Number(item.amount) || 0);
+          expensePaymentTotals[method] = (expensePaymentTotals[method] || 0) + (Number(item.amount) || 0);
+        });
 
         const catPalette = ['#004aad', '#f37021', '#0ea5e9', '#10b981', '#6366f1', '#f59e0b', '#ec4899', '#64748b'];
         const paymentPieSvg = buildSvgPieChart([
@@ -1958,9 +1983,9 @@
 
           <!-- 02. EXPENSES & PROFITABILITY -->
           <div class="exec-sec keep">
-            <div class="sec-bar"><span class="sec-num">02</span><h2>Expenses (Cost of Goods) & Profitability</h2></div>
+            <div class="sec-bar"><span class="sec-num">02</span><h2>Cost of Goods & Gross Profit</h2></div>
             <div class="kpi-row">
-              <div class="kpi-box orange"><div class="kpi-label">Cost of Goods (Expenses)</div><div class="kpi-val">${fmt(data.costOfGoods)}</div><div class="kpi-note">Purchase cost of recorded items sold</div></div>
+              <div class="kpi-box orange"><div class="kpi-label">Cost of Goods</div><div class="kpi-val">${fmt(data.costOfGoods)}</div><div class="kpi-note">Purchase cost of recorded items sold; excludes operating expenses</div></div>
               <div class="kpi-box green"><div class="kpi-label">Gross Profit</div><div class="kpi-val">${fmt(data.grossProfit)}</div><div class="kpi-note">Revenue minus cost of goods</div></div>
               <div class="kpi-box"><div class="kpi-label">Gross Profit Margin</div><div class="kpi-val">${data.grossMargin.toFixed(1)}%</div><div class="kpi-note">Based on cost-recorded sales</div></div>
               <div class="kpi-box"><div class="kpi-label">Debt Repayments In</div><div class="kpi-val">${fmt(data.debtRepaymentsReceived)}</div><div class="kpi-note">Collected from prior credit sales</div></div>
@@ -2046,9 +2071,43 @@
             </div>
           </div>
 
-          <!-- 05. DEBTS & REPAYMENTS -->
+          <!-- 05. OPERATING EXPENSES & NET PROFIT -->
+          <div class="page-break"></div>
+          <div class="exec-sec">
+            <div class="sec-bar"><span class="sec-num">05</span><h2>Operating Expenses & Net Profit</h2></div>
+            <div class="kpi-row">
+              <div class="kpi-box orange"><div class="kpi-label">Operating Expenses</div><div class="kpi-val">${fmt(operatingExpenseTotal)}</div><div class="kpi-note">Active expense records in selected period</div></div>
+              <div class="kpi-box green"><div class="kpi-label">Gross Profit</div><div class="kpi-val">${fmt(data.grossProfit)}</div><div class="kpi-note">Sales less cost of goods</div></div>
+              <div class="kpi-box ${netProfit < 0 ? 'orange' : 'green'}"><div class="kpi-label">Net Profit</div><div class="kpi-val">${fmt(netProfit)}</div><div class="kpi-note">Gross profit less operating expenses</div></div>
+              <div class="kpi-box"><div class="kpi-label">Expense Records</div><div class="kpi-val">${reportExpenses.length}</div><div class="kpi-note">Deleted records excluded</div></div>
+            </div>
+            <div class="two-col" style="margin-bottom:14px;">
+              <div class="keep">
+                <h3 style="margin:0 0 6px;font-size:9.5pt;color:#00275e;">A. Expenses by Category</h3>
+                <table class="rpt-tbl"><thead><tr><th>Category</th><th class="num">Total (KES)</th></tr></thead><tbody>
+                  ${Object.entries(expenseCategoryTotals).sort((a,b)=>b[1]-a[1]).map(([name,total])=>`<tr><td>${pdfSafe(name)}</td><td class="num">${formatKES(total)}</td></tr>`).join('') || '<tr><td colspan="2" style="text-align:center;color:#64748b;">No operating expenses in this period.</td></tr>'}
+                  <tr><td><strong>Total Operating Expenses</strong></td><td class="num"><strong>${formatKES(operatingExpenseTotal)}</strong></td></tr>
+                </tbody></table>
+              </div>
+              <div class="keep">
+                <h3 style="margin:0 0 6px;font-size:9.5pt;color:#00275e;">B. Expenses by Payment Method</h3>
+                <table class="rpt-tbl"><thead><tr><th>Payment Method</th><th class="num">Total (KES)</th></tr></thead><tbody>
+                  ${Object.entries(expensePaymentTotals).sort((a,b)=>b[1]-a[1]).map(([name,total])=>`<tr><td>${pdfSafe(name)}</td><td class="num">${formatKES(total)}</td></tr>`).join('') || '<tr><td colspan="2" style="text-align:center;color:#64748b;">No operating expenses in this period.</td></tr>'}
+                  <tr><td><strong>Total Operating Expenses</strong></td><td class="num"><strong>${formatKES(operatingExpenseTotal)}</strong></td></tr>
+                </tbody></table>
+              </div>
+            </div>
+            <h3 style="margin:0 0 6px;font-size:9.5pt;color:#00275e;">C. Itemised Operating Expenses</h3>
+            <table class="rpt-tbl"><thead><tr><th style="width:11%;">Date</th><th style="width:16%;">Category</th><th>Description / Reference</th><th style="width:13%;">Payment</th><th class="num" style="width:15%;">Amount (KES)</th></tr></thead><tbody>
+              ${reportExpenses.map(item=>`<tr><td>${pdfSafe(item.expense_date || '—')}</td><td>${pdfSafe(item.category || '—')}</td><td>${pdfSafe(item.description || '—')}${item.reference ? `<br><span style="color:#64748b;font-size:7pt;">Ref: ${pdfSafe(item.reference)}</span>` : ''}</td><td>${pdfSafe(item.payment_method || '—')}</td><td class="num">${formatKES(Number(item.amount) || 0)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:12px;">No operating expenses recorded in this reporting period.</td></tr>'}
+              <tr><td colspan="4"><strong>Total Operating Expenses</strong></td><td class="num"><strong>${formatKES(operatingExpenseTotal)}</strong></td></tr>
+            </tbody></table>
+            <div class="note-box"><strong>Net Profit Calculation:</strong> Gross Profit (${fmt(data.grossProfit)}) − Operating Expenses (${fmt(operatingExpenseTotal)}) = <strong>${fmt(netProfit)}</strong>. Cost of Goods is already deducted when calculating Gross Profit and is not deducted again.</div>
+          </div>
+
+          <!-- 06. DEBTS & REPAYMENTS -->
           <div class="exec-sec keep">
-            <div class="sec-bar"><span class="sec-num">05</span><h2>Customer Debts & Repayments</h2></div>
+            <div class="sec-bar"><span class="sec-num">06</span><h2>Customer Debts & Repayments</h2></div>
             <div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px;">
               <div class="kpi-box orange"><div class="kpi-label">Debt Taken (This Period)</div><div class="kpi-val">${fmt(data.totalDebtTaken)}</div></div>
               <div class="kpi-box green"><div class="kpi-label">Repayments (This Period)</div><div class="kpi-val">${fmt(data.totalDebtRepaid)}</div></div>
@@ -2081,17 +2140,17 @@
             </table>
           </div>
 
-          <!-- 06. PIE CHART VISUALIZATIONS (AT THE END) -->
+          <!-- 07. PIE CHART VISUALIZATIONS (AT THE END) -->
           <div class="page-break"></div>
           <div class="exec-sec">
-            <div class="sec-bar"><span class="sec-num">06</span><h2>Visual Summary & Pie Chart Analysis</h2></div>
+            <div class="sec-bar"><span class="sec-num">07</span><h2>Visual Summary & Pie Chart Analysis</h2></div>
             <div class="two-col" style="margin-bottom:14px;">
               <div class="chart-card keep">
                 <h3>Payment Method Distribution</h3>
                 ${paymentPieSvg}
               </div>
               <div class="chart-card keep">
-                <h3>Expenses (COGS) vs Gross Profit</h3>
+                <h3>Cost of Goods vs Gross Profit</h3>
                 ${profitPieSvg}
               </div>
             </div>
@@ -2106,7 +2165,7 @@
               </div>
             </div>
             <div class="note-box" style="margin-top:14px;">
-              <strong>End of Report · ${BUSINESS_INFO.name}:</strong> All monetary values are formatted in Kenyan Shillings (KES). Figures are compiled from live POS sales, inventory purchase costs, and the customer debt ledger for the period <strong>${periodLabel}</strong>.
+              <strong>End of Report · ${BUSINESS_INFO.name}:</strong> All monetary values are formatted in Kenyan Shillings (KES). Figures are compiled from POS sales, inventory purchase costs, active operating expense records, and the customer debt ledger for the period <strong>${periodLabel}</strong>.
             </div>
           </div>
         `;
