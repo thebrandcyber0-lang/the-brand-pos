@@ -2171,7 +2171,7 @@
         `;
 
         const wrapper = document.createElement('div');
-        wrapper.style.cssText = 'position:fixed;left:-12000px;top:0;width:273mm;background:#fff;';
+        wrapper.style.cssText = 'position:fixed;left:0;top:0;width:273mm;background:#fff;z-index:-1;pointer-events:none;';
         wrapper.appendChild(page);
         document.body.appendChild(wrapper);
 
