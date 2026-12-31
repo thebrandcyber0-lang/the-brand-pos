@@ -369,7 +369,7 @@
       try {
         const saved = JSON.parse(sessionStorage.getItem(SESSION_VIEW_KEY) || 'null');
         if (!saved) return;
-        const allowedTabs = ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'sms-marketing'];
+        const allowedTabs = ['checkout', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'sms-marketing', 'expenses'];
         if (allowedTabs.includes(saved.activeTab)) state.activeTab = saved.activeTab;
         if (typeof saved.reportFromDate === 'string') state.reportFromDate = saved.reportFromDate;
         if (typeof saved.reportToDate === 'string') state.reportToDate = saved.reportToDate;
@@ -501,6 +501,25 @@
       cashierShiftLoading: false,
       cashierShiftLoaded: false,
       cashierShiftError: '',
+      expenses: [],
+      reportExpenseTotal: 0,
+      reportExpenseKey: '',
+      reportExpenseLoading: false,
+      expensesLoading: false,
+      expensesLoaded: false,
+      expensesError: '',
+      expenseSaving: false,
+      expenseEditingId: '',
+      expenseDate: '',
+      expenseCategory: 'Rent',
+      expenseAmount: '',
+      expensePaymentMethod: 'Cash',
+      expenseDescription: '',
+      expenseReference: '',
+      expenseFilterFrom: '',
+      expenseFilterTo: '',
+      expenseFilterCategory: 'All',
+      expenseFilterPayment: 'All',
       cashierShiftHistory: [],
       cashierShiftHistoryLoading: false,
       cashierShiftHistoryLoaded: false,
@@ -1243,6 +1262,7 @@
     function setActiveTab(tabId) {
       state.activeTab = tabId;
       if (tabId === 'daily') state.dailyFilterDate = getNairobiISODate();
+      if (tabId === 'expenses' && !state.expenseDate) state.expenseDate = getNairobiISODate();
       state.mobileNavOpen = false;
       persistViewState();
       render();
@@ -2910,6 +2930,169 @@
     }
 
     // =========================================================================
+    // OPERATING EXPENSES (Supabase Edge Function)
+    // =========================================================================
+    function expenseMoney(value) { return `KES ${formatKES(Number(value) || 0)}`; }
+
+    async function expenseFunctionRequest(method, body = null, query = '') {
+      const headers = await getSupabaseSyncHeaders(body ? 'application/json' : '');
+      const response = await fetch(`${SUPABASE_CONFIG.url}/functions/v1/pos-expenses${query}`, {
+        method, headers, ...(body ? { body: JSON.stringify(body) } : {})
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_) {}
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Expense request failed (${response.status}).`);
+      }
+      return data;
+    }
+
+    async function loadOperatingExpenses() {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'view operating expenses')) return;
+      if (state.expensesLoading) return;
+      state.expensesLoading = true;
+      state.expensesError = '';
+      render();
+      try {
+        const params = new URLSearchParams();
+        if (state.expenseFilterFrom) params.set('from', state.expenseFilterFrom);
+        if (state.expenseFilterTo) params.set('to', state.expenseFilterTo);
+        if (state.expenseFilterCategory !== 'All') params.set('category', state.expenseFilterCategory);
+        if (state.expenseFilterPayment !== 'All') params.set('payment_method', state.expenseFilterPayment);
+        const query = params.toString() ? `?${params.toString()}` : '';
+        const result = await expenseFunctionRequest('GET', null, query);
+        state.expenses = Array.isArray(result.expenses) ? result.expenses : [];
+        state.expensesLoaded = true;
+      } catch (err) {
+        state.expensesError = err.message || 'Could not load operating expenses.';
+        showToast(state.expensesError, 'error');
+      } finally {
+        state.expensesLoading = false;
+        render();
+      }
+    }
+
+    function resetExpenseForm() {
+      state.expenseEditingId = '';
+      state.expenseDate = getNairobiISODate();
+      state.expenseCategory = 'Rent';
+      state.expenseAmount = '';
+      state.expensePaymentMethod = 'Cash';
+      state.expenseDescription = '';
+      state.expenseReference = '';
+    }
+
+    function editOperatingExpense(id) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'edit operating expenses')) return;
+      const item = state.expenses.find(x => String(x.id) === String(id));
+      if (!item) return showToast('Expense record was not found.', 'error');
+      state.expenseEditingId = item.id;
+      state.expenseDate = item.expense_date || '';
+      state.expenseCategory = item.category || 'Other';
+      state.expenseAmount = String(item.amount ?? '');
+      state.expensePaymentMethod = item.payment_method || 'Cash';
+      state.expenseDescription = item.description || '';
+      state.expenseReference = item.reference || '';
+      render();
+      document.getElementById('expense-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    async function saveOperatingExpense(event) {
+      event.preventDefault();
+      if (!requireEmployeeRole(['administrator', 'manager'], 'manage operating expenses')) return;
+      const amount = Number(state.expenseAmount);
+      if (!state.expenseDate || !state.expenseCategory || !Number.isFinite(amount) || amount <= 0 || !state.expenseDescription.trim()) {
+        showToast('Enter a date, category, valid amount and description.', 'error');
+        return;
+      }
+      state.expenseSaving = true;
+      render();
+      const payload = {
+        expense_date: state.expenseDate,
+        category: state.expenseCategory,
+        amount,
+        payment_method: state.expensePaymentMethod,
+        description: state.expenseDescription.trim(),
+        reference: state.expenseReference.trim() || null
+      };
+      try {
+        if (state.expenseEditingId) {
+          await expenseFunctionRequest('PATCH', { id: state.expenseEditingId, ...payload });
+          showToast('Operating expense updated successfully.');
+        } else {
+          await expenseFunctionRequest('POST', payload);
+          showToast('Operating expense recorded successfully.');
+        }
+        resetExpenseForm();
+        state.expensesLoaded = false;
+        await loadOperatingExpenses();
+      } catch (err) {
+        state.expensesError = err.message || 'Could not save expense.';
+        showToast(state.expensesError, 'error');
+      } finally {
+        state.expenseSaving = false;
+        render();
+      }
+    }
+
+    async function deleteOperatingExpense(id) {
+      if (!requireEmployeeRole(['administrator', 'manager'], 'delete operating expenses')) return;
+      const item = state.expenses.find(x => String(x.id) === String(id));
+      if (!item || !confirm(`Delete this expense of ${expenseMoney(item.amount)} for ${item.description}? This action will be recorded in the audit history.`)) return;
+      try {
+        await expenseFunctionRequest('DELETE', { id });
+        state.expenses = state.expenses.filter(x => String(x.id) !== String(id));
+        showToast('Expense deleted and audit record saved.');
+        render();
+      } catch (err) {
+        showToast(err.message || 'Could not delete expense.', 'error');
+      }
+    }
+
+    function renderOperatingExpensesView() {
+      if (!employeeHasRole('administrator', 'manager')) return '<div class="p-6 rounded-2xl bg-white border border-slate-200 text-sm text-red-700">You do not have permission to view operating expenses.</div>';
+      const total = state.expenses.reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+      const categories = ['Rent', 'Salaries', 'Internet', 'Electricity', 'Water', 'Transport', 'Repairs & Maintenance', 'Supplies', 'Licences & Fees', 'Marketing', 'Other'];
+      return `
+        <div class="max-w-7xl mx-auto space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div><p class="text-xs font-bold uppercase tracking-wider text-brandOrange-600">Business management</p><h2 class="text-2xl font-extrabold text-slate-900">Operating Expenses</h2><p class="text-sm text-slate-500 mt-1">Record and review day-to-day business costs separately from stock purchases.</p></div>
+            <button type="button" onclick="loadOperatingExpenses()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700 hover:bg-slate-50">↻ Refresh</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="bg-white border border-slate-200 rounded-2xl p-4"><p class="text-xs font-bold uppercase text-slate-500">Expenses in current view</p><p class="text-2xl font-extrabold text-slate-900 mt-1">${expenseMoney(total)}</p></div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4"><p class="text-xs font-bold uppercase text-slate-500">Records</p><p class="text-2xl font-extrabold text-slate-900 mt-1">${state.expenses.length}</p></div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4"><p class="text-xs font-bold uppercase text-slate-500">Access</p><p class="text-sm font-bold text-emerald-700 mt-2">Administrator / Manager</p></div>
+          </div>
+          <form id="expense-form" onsubmit="saveOperatingExpense(event)" class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div class="flex items-center justify-between gap-3"><h3 class="font-extrabold text-slate-900">${state.expenseEditingId ? 'Edit expense' : 'Record an expense'}</h3>${state.expenseEditingId ? '<button type="button" onclick="resetExpenseForm();render()" class="text-xs font-bold text-slate-500 underline">Cancel edit</button>' : ''}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <label class="text-xs font-bold text-slate-600">Expense date<input required type="date" value="${state.expenseDate || getNairobiISODate()}" onchange="state.expenseDate=this.value" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" /></label>
+              <label class="text-xs font-bold text-slate-600">Category<select onchange="state.expenseCategory=this.value" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">${categories.map(c => `<option ${state.expenseCategory===c?'selected':''}>${c}</option>`).join('')}</select></label>
+              <label class="text-xs font-bold text-slate-600">Amount (KES)<input required min="0.01" step="0.01" type="number" value="${state.expenseAmount}" oninput="state.expenseAmount=this.value" placeholder="e.g. 2500" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" /></label>
+              <label class="text-xs font-bold text-slate-600">Payment method<select onchange="state.expensePaymentMethod=this.value" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">${['Cash','M-PESA','Bank','Other'].map(c => `<option ${state.expensePaymentMethod===c?'selected':''}>${c}</option>`).join('')}</select></label>
+              <label class="text-xs font-bold text-slate-600">Reference (optional)<input value="${state.expenseReference}" oninput="state.expenseReference=this.value" placeholder="Receipt / transaction reference" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" /></label>
+              <label class="text-xs font-bold text-slate-600 sm:col-span-2 lg:col-span-1">Description<input required maxlength="500" value="${state.expenseDescription.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}" oninput="state.expenseDescription=this.value" placeholder="What was this expense for?" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" /></label>
+            </div>
+            <div class="flex justify-end"><button ${state.expenseSaving?'disabled':''} type="submit" class="px-5 py-2.5 rounded-xl bg-brandOrange-500 hover:bg-brandOrange-600 disabled:opacity-60 text-white text-sm font-extrabold">${state.expenseSaving?'Saving…':(state.expenseEditingId?'Save changes':'Record expense')}</button></div>
+          </form>
+          <section class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div><h3 class="font-extrabold text-slate-900">Expense history</h3><p class="text-xs text-slate-500 mt-1">Filter the records by date, category or payment method.</p></div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label class="text-xs font-bold text-slate-600">From<input type="date" value="${state.expenseFilterFrom}" onchange="state.expenseFilterFrom=this.value" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+              <label class="text-xs font-bold text-slate-600">To<input type="date" value="${state.expenseFilterTo}" onchange="state.expenseFilterTo=this.value" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+              <label class="text-xs font-bold text-slate-600">Category<select onchange="state.expenseFilterCategory=this.value" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"><option>All</option>${categories.map(c=>`<option ${state.expenseFilterCategory===c?'selected':''}>${c}</option>`).join('')}</select></label>
+              <label class="text-xs font-bold text-slate-600">Payment method<select onchange="state.expenseFilterPayment=this.value" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"><option>All</option>${['Cash','M-PESA','Bank','Other'].map(c=>`<option ${state.expenseFilterPayment===c?'selected':''}>${c}</option>`).join('')}</select></label>
+            </div>
+            <div class="flex justify-end"><button type="button" onclick="loadOperatingExpenses()" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">Apply filters</button></div>
+            ${state.expensesError ? `<p class="p-3 rounded-xl bg-red-50 text-red-700 text-sm">${state.expensesError}</p>` : ''}
+            ${state.expensesLoading ? '<p class="py-8 text-center text-sm text-slate-500">Loading expense records…</p>' : state.expenses.length ? `<div class="overflow-x-auto"><table class="w-full text-sm min-w-[760px]"><thead><tr class="text-left text-xs uppercase text-slate-500 border-b"><th class="py-3 pr-3">Date</th><th class="py-3 pr-3">Category / Description</th><th class="py-3 pr-3">Payment</th><th class="py-3 pr-3 text-right">Amount</th><th class="py-3 pr-3">Recorded by</th><th class="py-3 text-right">Actions</th></tr></thead><tbody>${state.expenses.map(x=>`<tr class="border-b border-slate-100"><td class="py-3 pr-3 whitespace-nowrap">${x.expense_date || ''}</td><td class="py-3 pr-3"><div class="font-bold text-slate-800">${x.category || ''}</div><div class="text-xs text-slate-500">${String(x.description || '').replace(/</g,'&lt;')}</div>${x.reference?`<div class="text-[11px] text-slate-400">Ref: ${String(x.reference).replace(/</g,'&lt;')}</div>`:''}</td><td class="py-3 pr-3">${x.payment_method || ''}</td><td class="py-3 pr-3 text-right font-mono font-bold">${expenseMoney(x.amount)}</td><td class="py-3 pr-3 text-xs">${x.created_by_name || ''}</td><td class="py-3 text-right whitespace-nowrap"><button type="button" onclick="editOperatingExpense('${x.id}')" class="text-blue-700 font-bold text-xs mr-3">Edit</button><button type="button" onclick="deleteOperatingExpense('${x.id}')" class="text-red-600 font-bold text-xs">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="py-8 text-center text-sm text-slate-500">No operating expenses found for this filter.</p>'}
+          </section>
+          <p class="text-[11px] text-slate-400">Every expense creation, edit and deletion is recorded by the secure Supabase function in the audit history.</p>
+        </div>`;
+    }
+
+    // =========================================================================
     // CASHIER SHIFT MANAGEMENT
     // =========================================================================
     function cashierShiftCall(body) {
@@ -4491,6 +4674,7 @@
         { id: 'sales', label: 'Sales history', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>` },
         { id: 'daily', label: 'Daily records', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>` },
         { id: 'reports', label: 'Reports', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>` },
+        { id: 'expenses', label: 'Operating Expenses', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-2.2 0-4 .9-4 2s1.8 2 4 2 4 .9 4 2-1.8 2-4 2m0-10V6m0 12v-2m9-4a9 9 0 11-18 0 9 9 0 0118 0z"/>` },
         { id: 'documents', label: 'Documents', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>` },
         { id: 'settings', label: 'Settings', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>` },
         { id: 'employees', label: 'Employees', icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m16-10a4 4 0 10-8 0 4 4 0 008 0zm4 10v-2a4 4 0 00-3-3.87"/><circle cx="9" cy="7" r="4"/>` },
@@ -4498,8 +4682,8 @@
       ];
 
       const roleTabs = {
-        administrator: ['checkout', 'shifts', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'settings', 'employees', 'sms-marketing'],
-        manager: ['checkout', 'shifts', 'inventory', 'debts', 'sales', 'daily', 'reports', 'documents', 'sms-marketing'],
+        administrator: ['checkout', 'shifts', 'inventory', 'debts', 'sales', 'daily', 'reports', 'expenses', 'documents', 'settings', 'employees', 'sms-marketing'],
+        manager: ['checkout', 'shifts', 'inventory', 'debts', 'sales', 'daily', 'reports', 'expenses', 'documents', 'sms-marketing'],
         cashier: ['checkout', 'shifts']
       };
       const allowedTabs = roleTabs[state.employeeRole] || [];
@@ -6391,8 +6575,30 @@
       render();
     }
 
+    async function loadReportOperatingExpenseTotal() {
+      if (!employeeHasRole('administrator', 'manager')) return;
+      const key = `${state.reportFromDate || ''}|${state.reportToDate || ''}`;
+      if (state.reportExpenseKey === key || state.reportExpenseLoading) return;
+      state.reportExpenseLoading = true;
+      try {
+        const params = new URLSearchParams();
+        if (state.reportFromDate) params.set('from', state.reportFromDate);
+        if (state.reportToDate) params.set('to', state.reportToDate);
+        const result = await expenseFunctionRequest('GET', null, `?${params.toString()}`);
+        state.reportExpenseTotal = (result.expenses || []).reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+        state.reportExpenseKey = key;
+      } catch (err) {
+        state.reportExpenseKey = '';
+        showToast(`Operating expenses could not be included in this report: ${err.message}`, 'error');
+      } finally {
+        state.reportExpenseLoading = false;
+        if (state.activeTab === 'reports') render();
+      }
+    }
+
     function renderReportsView() {
       const data = computeBusinessReportData(state.reportFromDate || '', state.reportToDate || '');
+      if (employeeHasRole('administrator', 'manager')) loadReportOperatingExpenseTotal();
       const {
         fromDate, toDate, salesMade, incomeReceived, costOfGoods, grossProfit, grossMargin,
         onDebt, allDebtsOutstanding, orderCount, itemCount, dailyTotals, trendDates,
@@ -6401,6 +6607,8 @@
       } = data;
 
       const fmt = value => `KES ${formatKES(value)}`;
+      const netProfit = grossProfit - (state.reportExpenseKey === `${fromDate || ''}|${toDate || ''}` ? state.reportExpenseTotal : 0);
+      const operatingExpenseDisplay = state.reportExpenseLoading ? 'Loading…' : fmt(state.reportExpenseKey === `${fromDate || ''}|${toDate || ''}` ? state.reportExpenseTotal : 0);
       const metric = (label, value, sub, borderColor = 'border-brandOrange-500') => `
         <div class="bg-white rounded-2xl border border-slate-200 border-t-4 ${borderColor} shadow-xs p-4">
           <p class="text-[11px] uppercase tracking-wider text-slate-500 font-bold">${label}</p>
@@ -6439,11 +6647,11 @@
             </div>
             <div class="flex flex-wrap items-end gap-2">
               <label class="text-[11px] font-bold text-slate-500">From
-                <input type="date" value="${fromDate}" onchange="state.reportFromDate=this.value; state.reportFilterDate=''; persistViewState();"
+                <input type="date" value="${fromDate}" onchange="state.reportFromDate=this.value; state.reportExpenseKey=''; state.reportFilterDate=''; persistViewState();"
                   class="block mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono" />
               </label>
               <label class="text-[11px] font-bold text-slate-500">To
-                <input type="date" value="${toDate}" onchange="state.reportToDate=this.value; state.reportFilterDate=''; persistViewState();"
+                <input type="date" value="${toDate}" onchange="state.reportToDate=this.value; state.reportExpenseKey=''; state.reportFilterDate=''; persistViewState();"
                   class="block mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono" />
               </label>
               <button onclick="render();"
@@ -6476,8 +6684,10 @@
             <div class="grid grid-cols-4 gap-3">
               ${metric('Income Received', fmt(incomeReceived), 'Cash/M-PESA + debt repayments', 'border-emerald-500')}
               ${metric('Sales Made', fmt(salesMade), `${orderCount} orders · ${itemCount} items`, 'border-brandBlue-600')}
-              ${metric('Cost of Goods (Expenses)', fmt(costOfGoods), 'Recorded purchase costs', 'border-brandOrange-500')}
+              ${metric('Cost of Goods', fmt(costOfGoods), 'Recorded purchase costs', 'border-brandOrange-500')}
               ${metric('Gross Profit', fmt(grossProfit), `Margin: ${grossMargin.toFixed(1)}%`, 'border-emerald-600')}
+              ${metric('Operating Expenses', operatingExpenseDisplay, 'Rent, utilities and other business costs', 'border-amber-500')}
+              ${metric('Net Profit', state.reportExpenseLoading ? 'Loading…' : fmt(netProfit), 'Gross profit minus operating expenses', 'border-emerald-700')}
               ${metric('Credit / On-Debt Sales', fmt(onDebt), 'New debt in this period', 'border-brandOrange-400')}
               ${metric('Debt Repayments', fmt(totalDebtRepaid), 'Collected in this period', 'border-brandBlue-500')}
               ${metric('All Debts Outstanding', fmt(allDebtsOutstanding), 'Current unpaid balances', 'border-red-500')}
@@ -7667,6 +7877,7 @@
         case 'sales': activeContent = renderSalesHistoryView(); break;
         case 'daily': activeContent = renderDailyRecordsView(); break;
         case 'reports': activeContent = renderReportsView(); break;
+        case 'expenses': activeContent = renderOperatingExpensesView(); if (!state.expensesLoaded && !state.expensesLoading && !state.expensesError) loadOperatingExpenses(); break;
         case 'documents': activeContent = renderDocumentsView(); break;
         case 'settings': activeContent = renderSettingsView(); break;
         case 'employees': activeContent = renderEmployeesView(); if (!state.employeeAdminLoading && !state.employeeAdminLoaded && !state.employeeAdminError) loadEmployeeAdminRows(); break;
